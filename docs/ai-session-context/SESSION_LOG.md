@@ -399,5 +399,6 @@ This file maintains a permanent, chronological log of all AI sessions regardless
 - **Architectural / Design Decisions**:
   - Used Firestore `writeBatch` chunked at 490 operations per batch to safely handle cascading item deletion for large call lists (>500 members) without hitting Firestore's 500-op batch limit.
   - Guarded deletion behind `isManagerOrAdmin` and `ConfirmationDialog` to prevent accidental deletion by callers.
+  - Fixed `LOW_ATTENDANCE` and `Active` subscription filter in `CustomerCareService.filterMembersLocally()` so it strictly checks for an unexpired `m.membershipExpiration` (`>= today`, 37 members) and evaluates `checkInsLast30DaysMax` (`<= 2` visits in the last 30 days, 6 members) instead of matching all 552 `m.membershipStatus === 'Active'` directory profiles.
 - **Pending / Unfinished Work Handed Off**:
   - None.

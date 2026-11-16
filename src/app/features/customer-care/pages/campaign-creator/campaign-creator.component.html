@@ -156,11 +156,11 @@
 
           <div class="fields-grid-2">
             <mat-form-field appearance="outline" class="custom-mat-field">
-              <mat-label>Membership Status</mat-label>
+              <mat-label>Gym Subscription Status</mat-label>
               <mat-select formControlName="membershipStatus">
                 <mat-option value="ANY">Any Status</mat-option>
-                <mat-option value="Active">Active</mat-option>
-                <mat-option value="Inactive">Inactive / Expired</mat-option>
+                <mat-option value="Active">Active (Unexpired Gym Pass)</mat-option>
+                <mat-option value="Inactive">Inactive / Expired Pass</mat-option>
               </mat-select>
             </mat-form-field>
 
@@ -324,6 +324,12 @@
               </span>
               <span class="info-pill pill-pt" *ngIf="row.snapshot.hasActivePt || row.snapshot.trainingExpiration">
                 PT: {{ row.snapshot.hasActivePt ? 'Active PT' : 'Expired PT' }} ({{ row.snapshot.trainingExpiration }})
+              </span>
+              <span class="info-pill">
+                Visits (30d): {{ row.snapshot.checkInsLast30Days ?? 0 }}
+                <ng-container *ngIf="row.snapshot.lastCheckInDate">
+                  · Last: {{ row.snapshot.lastCheckInDate }}
+                </ng-container>
               </span>
             </div>
           </div>

@@ -30,6 +30,10 @@
    - Added a Delete Call List button (`.btn-delete-circle`) with a confirmation dialog (`ConfirmationDialog`) to each campaign card in `CampaignHubComponent` (Active & Archived tabs) and in `CallingWorkspaceComponent` header actions for Admin/Manager users.
    - Documented in [`docs/customer-care-campaign-deletion-plan.md`](../customer-care-campaign-deletion-plan.md).
 
+3. **Fixed `LOW_ATTENDANCE` & Active Subscription Filtering (`CustomerCareService.filterMembersLocally`)**:
+   - Fixed `filterMembersLocally()` so `'Active'` subscription status strictly requires an unexpired `m.membershipExpiration` (`>= today`, currently 37 members) rather than `m.membershipStatus === 'Active'` (552 directory records) or falling back to `m.expiration` (1-year registration).
+   - Added 30-day attendance aggregation (`checkInsLast30Days` and `lastCheckInDate`) in `filterMembersLocally()` to enforce `checkInsLast30DaysMax` (reducing `LOW_ATTENDANCE` from 552 records to the **6** genuinely active members who visited `<= 2` times in the last 30 days).
+
 ---
 
 ## 3. Immediate Next Steps / In Progress

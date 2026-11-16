@@ -35,6 +35,21 @@ export class CustomerCareService {
 
   private readonly campaignsCollection = collection(this.firestore, 'call_campaigns');
   private readonly itemsCollection = collection(this.firestore, 'call_campaign_items');
+  private readonly attendanceCollection = collection(this.firestore, 'attendance');
+
+  private parseDateField(raw: any): Date | null {
+    if (!raw) return null;
+    if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+    if (typeof raw?.toDate === 'function') {
+      const d = raw.toDate();
+      return isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof raw?.seconds === 'number') {
+      return new Date(raw.seconds * 1000);
+    }
+    const d = new Date(raw);
+    return isNaN(d.getTime()) ? null : d;
+  }
 
   // ══════════════════════════════════════════════════════════════
   // 1. DEXIE LOCAL FILTER ENGINE (0 FIRESTORE READS)
@@ -50,7 +65,8 @@ export class CustomerCareService {
 
     const allMembers: Member[] = await this.dexieService.members.toArray();
     const now = new Date();
-    const todayMs = now.getTime();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayMs = todayStart.getTime();
 
     // Load recent call campaign items to exclude recently contacted if required
     const recentlyContactedIds = new Set<string>();
@@ -70,6 +86,33 @@ export class CustomerCareService {
       } catch (e) {
         console.warn('Could not query recent contacts for exclusion:', e);
       }
+    }
+
+    // Load last 30 days of attendance when filtering by checkInsLast30DaysMax or to enrich snapshots
+    const attendanceStatsByMember = new Map<string, { count: number; lastDate: string | null }>();
+    try {
+      const thirtyDaysAgo = new Date(todayMs - 30 * 86400000);
+      const yyyy = thirtyDaysAgo.getFullYear();
+      const mm = String(thirtyDaysAgo.getMonth() + 1).padStart(2, '0');
+      const dd = String(thirtyDaysAgo.getDate()).padStart(2, '0');
+      const thirtyDaysAgoStr = `${yyyy}-${mm}-${dd}`;
+
+      const attQuery = query(this.attendanceCollection, where('date', '>=', thirtyDaysAgoStr));
+      const attSnap = await getDocs(attQuery);
+      attSnap.forEach((docSnap) => {
+        const data = docSnap.data() as any;
+        const mId = data.memberId;
+        const dStr: string | null = data.date || null;
+        if (!mId) return;
+        const existing = attendanceStatsByMember.get(mId) || { count: 0, lastDate: null };
+        existing.count++;
+        if (dStr && (!existing.lastDate || dStr > existing.lastDate)) {
+          existing.lastDate = dStr;
+        }
+        attendanceStatsByMember.set(mId, existing);
+      });
+    } catch (e) {
+      console.warn('Could not query recent attendance for 30-day check-in calculation:', e);
     }
 
     const results: MemberCallSnapshot[] = [];
@@ -101,60 +144,61 @@ export class CustomerCareService {
         if (!goal.includes(kw)) continue;
       }
 
-      // 4. Membership Status Filter
-      if (criteria.membershipStatuses && criteria.membershipStatuses.length > 0) {
-        const currentStatus = m.membershipStatus || 'Inactive';
-        if (!criteria.membershipStatuses.includes(currentStatus)) {
-          continue;
-        }
-      }
-
-      // Expiration calculations
-      const rawExp = m.membershipExpiration || m.expiration;
-      let expDate: Date | null = null;
+      // 4. Gym Subscription Expiration calculations (Strictly use membershipExpiration, NOT 1-year registration expiration)
+      const expDate = this.parseDateField(m.membershipExpiration);
       let daysUntilOrSinceExp: number | null = null;
 
-      if (rawExp) {
-        expDate = (rawExp as any)?.toDate ? (rawExp as any).toDate() : new Date(rawExp);
-        if (expDate && !isNaN(expDate.getTime())) {
-          const diffMs = expDate.getTime() - todayMs;
-          daysUntilOrSinceExp = Math.round(diffMs / 86400000);
+      if (expDate) {
+        const expDayStart = new Date(expDate.getFullYear(), expDate.getMonth(), expDate.getDate()).getTime();
+        const diffMs = expDayStart - todayMs;
+        daysUntilOrSinceExp = Math.round(diffMs / 86400000);
+      }
+
+      const hasUnexpiredGymSubscription = daysUntilOrSinceExp !== null && daysUntilOrSinceExp >= 0;
+      const isQueryingExpiredRange = criteria.expiredDaysMin != null || criteria.expiredDaysMax != null;
+
+      // 5. Membership / Subscription Status Filter
+      if (criteria.membershipStatuses && criteria.membershipStatuses.length > 0 && !isQueryingExpiredRange) {
+        const wantsActive = criteria.membershipStatuses.includes('Active');
+        const wantsInactive = criteria.membershipStatuses.includes('Inactive') || criteria.membershipStatuses.includes('Expired');
+
+        if (wantsActive && !wantsInactive) {
+          // Must have an active, non-expired membershipExpiration (>= today)
+          if (!hasUnexpiredGymSubscription) continue;
+        } else if (wantsInactive && !wantsActive) {
+          // Must be expired / without an active subscription
+          if (hasUnexpiredGymSubscription) continue;
         }
       }
 
-      // 5. Expiring within Days (e.g. 1 to 7 days in future)
+      // 6. Expiring within Days (e.g. 0 to 7 days in future)
       if (criteria.expiringWithinDays != null) {
         if (daysUntilOrSinceExp === null) continue;
-        // Expiring in [0, criteria.expiringWithinDays]
         if (daysUntilOrSinceExp < 0 || daysUntilOrSinceExp > criteria.expiringWithinDays) {
           continue;
         }
       }
 
-      // 6. Expired Days Range (e.g. 1 to 30 days ago, or > 30 days ago)
-      if (criteria.expiredDaysMin != null || criteria.expiredDaysMax != null) {
+      // 7. Expired Days Range (e.g. 1 to 30 days ago, or > 30 days ago)
+      if (isQueryingExpiredRange) {
         if (daysUntilOrSinceExp === null) continue;
-        // Lapsed means daysUntilOrSinceExp is negative
+        if (daysUntilOrSinceExp >= 0) continue; // Still active / not expired yet
         const daysExpired = Math.abs(daysUntilOrSinceExp);
-        if (daysUntilOrSinceExp > 0) continue; // Not expired yet
 
         if (criteria.expiredDaysMin != null && daysExpired < criteria.expiredDaysMin) continue;
         if (criteria.expiredDaysMax != null && daysExpired > criteria.expiredDaysMax) continue;
       }
 
-      // 7. Personal Training (PT) Status Filter
-      const rawPtExp = m.trainingExpiration;
-      let ptExpDate: Date | null = null;
+      // 8. Personal Training (PT) Status Filter
+      const ptExpDate = this.parseDateField(m.trainingExpiration);
       let daysUntilOrSincePtExp: number | null = null;
       let hasActivePt = false;
 
-      if (rawPtExp) {
-        ptExpDate = (rawPtExp as any)?.toDate ? (rawPtExp as any).toDate() : new Date(rawPtExp);
-        if (ptExpDate && !isNaN(ptExpDate.getTime())) {
-          const diffPtMs = ptExpDate.getTime() - todayMs;
-          daysUntilOrSincePtExp = Math.round(diffPtMs / 86400000);
-          hasActivePt = daysUntilOrSincePtExp >= 0;
-        }
+      if (ptExpDate) {
+        const ptDayStart = new Date(ptExpDate.getFullYear(), ptExpDate.getMonth(), ptExpDate.getDate()).getTime();
+        const diffPtMs = ptDayStart - todayMs;
+        daysUntilOrSincePtExp = Math.round(diffPtMs / 86400000);
+        hasActivePt = daysUntilOrSincePtExp >= 0;
       }
 
       if (criteria.trainingStatus && criteria.trainingStatus !== 'ANY') {
@@ -168,9 +212,33 @@ export class CustomerCareService {
         }
       }
 
+      // 9. Attendance / Visits in Last 30 Days Filter
+      const attStats = attendanceStatsByMember.get(memberId);
+      const checkInsLast30Days = attStats?.count ?? 0;
+      const lastCheckInDate = attStats?.lastDate ?? null;
+
+      if (criteria.checkInsLast30DaysMax != null) {
+        if (checkInsLast30Days > criteria.checkInsLast30DaysMax) {
+          continue;
+        }
+      }
+      if (criteria.checkInsLast30DaysMin != null) {
+        if (checkInsLast30Days < criteria.checkInsLast30DaysMin) {
+          continue;
+        }
+      }
+
       // Extract First Name cleanly
       const fullName = (m.name || '').trim();
       const firstName = fullName.split(' ')[0] || 'Member';
+
+      const formatYmd = (d: Date | null): string | null => {
+        if (!d) return null;
+        const y = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, '0');
+        const da = String(d.getDate()).padStart(2, '0');
+        return `${y}-${mo}-${da}`;
+      };
 
       // Build member snapshot
       const snapshot: MemberCallSnapshot = {
@@ -180,12 +248,14 @@ export class CustomerCareService {
         contactNumber: m.contactNumber || '',
         gender: m.gender,
         fitnessGoal: m.goal || 'General Fitness',
-        membershipStatus: m.membershipStatus || 'Inactive',
-        membershipExpiration: expDate ? expDate.toISOString().split('T')[0] : null,
+        membershipStatus: hasUnexpiredGymSubscription ? 'Active' : 'Inactive',
+        membershipExpiration: formatYmd(expDate),
         daysUntilOrSinceExpiration: daysUntilOrSinceExp,
-        trainingExpiration: ptExpDate ? ptExpDate.toISOString().split('T')[0] : null,
+        trainingExpiration: formatYmd(ptExpDate),
         daysUntilOrSinceTrainingExpiration: daysUntilOrSincePtExp,
         hasActivePt,
+        lastCheckInDate,
+        checkInsLast30Days,
         tags: m.tags || [],
         remarks: m.remarks || ''
       };
