@@ -1,20 +1,22 @@
 import { Component, ChangeDetectionStrategy, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { ActivatedRoute, RouterModule } from '@angular/router';
+import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { MatDialogModule } from '@angular/material/dialog';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { firstValueFrom } from 'rxjs';
 
 import { CustomerCareService } from '../../../../core/services/customer-care.service';
 import { AuthService } from '../../../../core/services/auth.service';
+import { ConfirmationDialog } from '../../../../shared/components/confirmation-dialog/confirmation-dialog.component';
 import {
   CallCampaignItem,
   CallStatus,
@@ -48,8 +50,10 @@ import { toSignal } from '@angular/core/rxjs-interop';
 })
 export class CallingWorkspaceComponent {
   private route = inject(ActivatedRoute);
+  private router = inject(Router);
   private customerCareService = inject(CustomerCareService);
   private authService = inject(AuthService);
+  private dialog = inject(MatDialog);
   private snackBar = inject(MatSnackBar);
   private fb = inject(FormBuilder);
 
@@ -68,6 +72,7 @@ export class CallingWorkspaceComponent {
   selectedItemId = signal<string | null>(null);
   isLogging = signal<boolean>(false);
   isEditingBriefing = signal<boolean>(false);
+  isDeletingCampaign = signal<boolean>(false);
 
   // Outcome Form
   outcomeForm: FormGroup = this.fb.group({
@@ -262,6 +267,38 @@ export class CallingWorkspaceComponent {
       this.isEditingBriefing.set(false);
     } catch (err: any) {
       this.snackBar.open('Failed to update: ' + err.message, 'Close', { duration: 3000 });
+    }
+  }
+
+  async confirmDeleteCampaign() {
+    const camp = this.campaign();
+    if (!camp || !this.isManagerOrAdmin || this.isDeletingCampaign()) return;
+
+    const total = camp.stats?.totalMembers || 0;
+    const dialogRef = this.dialog.open(ConfirmationDialog, {
+      width: '420px',
+      data: {
+        title: 'Delete Call List',
+        message: `Are you sure you want to permanently delete "${camp.title}" and all ${total} member call records in this list? This action cannot be undone.`,
+        confirmText: 'Delete Call List',
+        cancelText: 'Cancel'
+      }
+    });
+
+    const confirmed = await firstValueFrom(dialogRef.afterClosed());
+    if (!confirmed) return;
+
+    this.isDeletingCampaign.set(true);
+    try {
+      await this.customerCareService.deleteCampaign(this.campaignId);
+      this.snackBar.open(`Deleted call list "${camp.title}".`, 'OK', { duration: 3500 });
+      this.router.navigate(['/customer-care']);
+    } catch (err: any) {
+      this.snackBar.open('Failed to delete call list: ' + (err?.message || 'Unknown error'), 'Close', {
+        duration: 5000
+      });
+    } finally {
+      this.isDeletingCampaign.set(false);
     }
   }
 

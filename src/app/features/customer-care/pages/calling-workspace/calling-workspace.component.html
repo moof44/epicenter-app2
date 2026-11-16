@@ -34,6 +34,17 @@
         <mat-icon>bar_chart</mat-icon>
         <span>Report</span>
       </a>
+      <button
+        type="button"
+        class="btn-delete-campaign"
+        *ngIf="isManagerOrAdmin"
+        [disabled]="isDeletingCampaign()"
+        (click)="confirmDeleteCampaign()"
+        matTooltip="Delete Call List"
+      >
+        <mat-icon>delete_outline</mat-icon>
+        <span>Delete List</span>
+      </button>
     </div>
   </header>
 

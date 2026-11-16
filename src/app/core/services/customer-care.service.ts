@@ -467,6 +467,41 @@ export class CustomerCareService {
     await batch.commit();
   }
 
+  /**
+   * Permanently delete a Call Campaign and all its associated CallCampaignItem records (Admin/Manager).
+   */
+  async deleteCampaign(campaignId: string): Promise<void> {
+    const q = query(this.itemsCollection, where('campaignId', '==', campaignId));
+    const snap = await getDocs(q);
+
+    const batches: any[] = [];
+    let currentBatch = writeBatch(this.firestore);
+    let opCount = 0;
+
+    snap.forEach((docSnap) => {
+      if (opCount >= 490) {
+        batches.push(currentBatch);
+        currentBatch = writeBatch(this.firestore);
+        opCount = 0;
+      }
+      currentBatch.delete(docSnap.ref);
+      opCount++;
+    });
+
+    if (opCount >= 490) {
+      batches.push(currentBatch);
+      currentBatch = writeBatch(this.firestore);
+    }
+
+    const campaignDocRef = doc(this.firestore, `call_campaigns/${campaignId}`);
+    currentBatch.delete(campaignDocRef);
+    batches.push(currentBatch);
+
+    for (const b of batches) {
+      await b.commit();
+    }
+  }
+
   // ══════════════════════════════════════════════════════════════
   // 3. TEMPLATE INTERPOLATION HELPER
   // ══════════════════════════════════════════════════════════════

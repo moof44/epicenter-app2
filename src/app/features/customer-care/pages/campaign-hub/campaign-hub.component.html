@@ -215,6 +215,16 @@
           >
             <mat-icon>bar_chart</mat-icon>
           </a>
+          <button
+            type="button"
+            class="btn-delete-circle"
+            *ngIf="isManagerOrAdmin"
+            [disabled]="deletingCampaignId() === camp.id"
+            (click)="confirmDeleteCampaign(camp, $event)"
+            matTooltip="Delete Call List"
+          >
+            <mat-icon>delete_outline</mat-icon>
+          </button>
         </div>
       </div>
     </div>
@@ -237,6 +247,16 @@
             <mat-icon>insights</mat-icon>
             <span>View Archived Report</span>
           </a>
+          <button
+            type="button"
+            class="btn-delete-circle"
+            *ngIf="isManagerOrAdmin"
+            [disabled]="deletingCampaignId() === camp.id"
+            (click)="confirmDeleteCampaign(camp, $event)"
+            matTooltip="Delete Call List"
+          >
+            <mat-icon>delete_outline</mat-icon>
+          </button>
         </div>
       </div>
     </div>

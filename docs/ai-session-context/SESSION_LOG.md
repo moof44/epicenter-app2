@@ -371,3 +371,33 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - `docs/ai-session-context/SESSION_LOG.md`
 - **Pending / Unfinished Work Handed Off**:
   - Live in production.
+
+---
+
+### [2026-11-17 00:38] - Session Summary: Delete Two Call Lists & Add Call List Deletion Feature
+- **AI Model / Tool**: Gemini 4 Argon (Low)
+- **Goal / Prompt**: Delete the two highlighted call lists (`Recently Expired Membership (1-30 Days)` and `Expiring Gym Membership (1-7 Days)`) and allow Admins/Managers to delete a call list from the UI directly.
+- **Key Actions Taken**:
+  - Queried `call_campaigns` and `call_campaign_items` in Firestore and deleted `edHzZsJCrkMT4sDcYofd` (plus its 7 items) and `ryv4tkfbz5k32G7mYe1E` (plus its 12 items), preserving `MOjK8ANJHBgig5ZFVBmV` (`Long Expired Win-Back (> 30 Days)`).
+  - Implemented `deleteCampaign(campaignId: string)` in `CustomerCareService` (`src/app/core/services/customer-care.service.ts`) to cascade-delete all `call_campaign_items` in batches and remove the parent `call_campaigns` document.
+  - Added Delete Call List button (`.btn-delete-circle`) with `ConfirmationDialog` prompt to `CampaignHubComponent` (both Active and Archived tabs) and `CallingWorkspaceComponent` header actions for Admin/Manager roles.
+  - Documented the implementation plan in `docs/customer-care-campaign-deletion-plan.md`.
+- **Files Modified / Created**:
+  - `docs/customer-care-campaign-deletion-plan.md`
+  - `src/app/core/services/customer-care.service.ts`
+  - `src/app/features/customer-care/pages/campaign-hub/campaign-hub.component.ts`
+  - `src/app/features/customer-care/pages/campaign-hub/campaign-hub.component.html`
+  - `src/app/features/customer-care/pages/campaign-hub/campaign-hub.component.scss`
+  - `src/app/features/customer-care/pages/calling-workspace/calling-workspace.component.ts`
+  - `src/app/features/customer-care/pages/calling-workspace/calling-workspace.component.html`
+  - `src/app/features/customer-care/pages/calling-workspace/calling-workspace.component.scss`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+  - `docs/ai-session-context/BACKLOG_AND_PENDING.md`
+- **Failures / Obstacles & Resolutions**:
+  - None.
+- **Architectural / Design Decisions**:
+  - Used Firestore `writeBatch` chunked at 490 operations per batch to safely handle cascading item deletion for large call lists (>500 members) without hitting Firestore's 500-op batch limit.
+  - Guarded deletion behind `isManagerOrAdmin` and `ConfirmationDialog` to prevent accidental deletion by callers.
+- **Pending / Unfinished Work Handed Off**:
+  - None.

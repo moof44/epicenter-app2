@@ -5,10 +5,13 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { CustomerCareService } from '../../../../core/services/customer-care.service';
 import { AuthService } from '../../../../core/services/auth.service';
 import { CallCampaign } from '../../../../core/models/customer-care.model';
-import { map } from 'rxjs';
+import { ConfirmationDialog } from '../../../../shared/components/confirmation-dialog/confirmation-dialog.component';
+import { firstValueFrom, map } from 'rxjs';
 
 @Component({
   selector: 'app-campaign-hub',
@@ -19,7 +22,9 @@ import { map } from 'rxjs';
     MatIconModule,
     MatButtonModule,
     MatChipsModule,
-    MatTooltipModule
+    MatTooltipModule,
+    MatDialogModule,
+    MatSnackBarModule
   ],
   templateUrl: './campaign-hub.component.html',
   styleUrl: './campaign-hub.component.scss',
@@ -27,9 +32,12 @@ import { map } from 'rxjs';
 })
 export class CampaignHubComponent {
   private customerCareService = inject(CustomerCareService);
+  private dialog = inject(MatDialog);
+  private snackBar = inject(MatSnackBar);
   readonly authService = inject(AuthService);
 
   activeTab = signal<'ACTIVE' | 'ARCHIVED'>('ACTIVE');
+  deletingCampaignId = signal<string | null>(null);
 
   campaigns$ = this.customerCareService.getCampaignsLive();
 
@@ -65,5 +73,39 @@ export class CampaignHubComponent {
     if (total === 0) return 0;
     const completed = campaign.stats?.completedCount || 0;
     return Math.min(100, Math.round((completed / total) * 100));
+  }
+
+  async confirmDeleteCampaign(campaign: CallCampaign, event?: Event): Promise<void> {
+    if (event) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+    if (!this.isManagerOrAdmin || this.deletingCampaignId()) return;
+
+    const total = campaign.stats?.totalMembers || 0;
+    const dialogRef = this.dialog.open(ConfirmationDialog, {
+      width: '420px',
+      data: {
+        title: 'Delete Call List',
+        message: `Are you sure you want to permanently delete "${campaign.title}" and all ${total} member call records in this list? This action cannot be undone.`,
+        confirmText: 'Delete Call List',
+        cancelText: 'Cancel'
+      }
+    });
+
+    const confirmed = await firstValueFrom(dialogRef.afterClosed());
+    if (!confirmed) return;
+
+    this.deletingCampaignId.set(campaign.id);
+    try {
+      await this.customerCareService.deleteCampaign(campaign.id);
+      this.snackBar.open(`Deleted call list "${campaign.title}".`, 'OK', { duration: 3500 });
+    } catch (err: any) {
+      this.snackBar.open('Failed to delete call list: ' + (err?.message || 'Unknown error'), 'Close', {
+        duration: 5000
+      });
+    } finally {
+      this.deletingCampaignId.set(null);
+    }
   }
 }
