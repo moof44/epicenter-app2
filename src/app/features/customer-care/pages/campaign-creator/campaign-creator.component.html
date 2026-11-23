@@ -164,17 +164,17 @@
               </mat-select>
             </mat-form-field>
 
-            <mat-form-field appearance="outline" class="custom-mat-field" *ngIf="selectedObjective() === 'EXPIRING_SOON'">
+            <mat-form-field appearance="outline" class="custom-mat-field" *ngIf="selectedObjective() === 'EXPIRING_SOON' && filterForm.get('membershipStatus')?.value !== 'Inactive'">
               <mat-label>Expiring in next (Days)</mat-label>
               <input matInput type="number" formControlName="expiringWithinDays" placeholder="e.g. 7">
             </mat-form-field>
 
-            <mat-form-field appearance="outline" class="custom-mat-field" *ngIf="selectedObjective() === 'RECENTLY_EXPIRED' || selectedObjective() === 'LONG_EXPIRED'">
+            <mat-form-field appearance="outline" class="custom-mat-field" *ngIf="filterForm.get('membershipStatus')?.value === 'Inactive' || selectedObjective() === 'RECENTLY_EXPIRED' || selectedObjective() === 'LONG_EXPIRED'">
               <mat-label>Expired Days Min (Lapsed at least)</mat-label>
               <input matInput type="number" formControlName="expiredDaysMin" placeholder="e.g. 1">
             </mat-form-field>
 
-            <mat-form-field appearance="outline" class="custom-mat-field" *ngIf="selectedObjective() === 'RECENTLY_EXPIRED'">
+            <mat-form-field appearance="outline" class="custom-mat-field" *ngIf="filterForm.get('membershipStatus')?.value === 'Inactive' || selectedObjective() === 'RECENTLY_EXPIRED'">
               <mat-label>Expired Days Max (Lapsed up to)</mat-label>
               <input matInput type="number" formControlName="expiredDaysMax" placeholder="e.g. 30">
             </mat-form-field>
@@ -316,7 +316,7 @@
               <span class="info-pill pill-goal" *ngIf="row.snapshot.fitnessGoal">
                 🎯 {{ row.snapshot.fitnessGoal }}
               </span>
-              <span class="info-pill" [class.pill-danger]="row.snapshot.daysUntilOrSinceExpiration && row.snapshot.daysUntilOrSinceExpiration <= 0">
+              <span class="info-pill" [class.pill-danger]="row.snapshot.daysUntilOrSinceExpiration !== null && row.snapshot.daysUntilOrSinceExpiration !== undefined && row.snapshot.daysUntilOrSinceExpiration <= 0">
                 Gym Exp: {{ row.snapshot.membershipExpiration || 'None' }}
                 <ng-container *ngIf="row.snapshot.daysUntilOrSinceExpiration !== null && row.snapshot.daysUntilOrSinceExpiration !== undefined">
                   ({{ (row.snapshot.daysUntilOrSinceExpiration || 0) >= 0 ? row.snapshot.daysUntilOrSinceExpiration + 'd left' : mathAbs(row.snapshot.daysUntilOrSinceExpiration) + 'd ago' }})

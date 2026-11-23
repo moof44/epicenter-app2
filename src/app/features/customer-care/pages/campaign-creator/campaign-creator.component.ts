@@ -144,18 +144,25 @@ export class CampaignCreatorComponent implements OnInit {
     this.currentStep.set(2);
   }
 
+  private toOptionalNumber(val: unknown): number | null {
+    if (val === null || val === undefined || val === '') return null;
+    const num = Number(val);
+    return Number.isNaN(num) ? null : num;
+  }
+
   async goToStep3Preview() {
     this.isScanning.set(true);
     try {
       const fVal = this.filterForm.value;
+      const status = fVal.membershipStatus;
       const criteria: CampaignFilterCriteria = {
-        membershipStatuses: fVal.membershipStatus === 'ANY' ? [] : [fVal.membershipStatus],
-        expiringWithinDays: fVal.expiringWithinDays != null ? Number(fVal.expiringWithinDays) : null,
-        expiredDaysMin: fVal.expiredDaysMin != null ? Number(fVal.expiredDaysMin) : null,
-        expiredDaysMax: fVal.expiredDaysMax != null ? Number(fVal.expiredDaysMax) : null,
+        membershipStatuses: status === 'ANY' ? [] : [status],
+        expiringWithinDays: status === 'Inactive' ? null : this.toOptionalNumber(fVal.expiringWithinDays),
+        expiredDaysMin: status === 'Active' ? null : this.toOptionalNumber(fVal.expiredDaysMin),
+        expiredDaysMax: status === 'Active' ? null : this.toOptionalNumber(fVal.expiredDaysMax),
         trainingStatus: fVal.trainingStatus,
-        trainingExpiringWithinDays: fVal.trainingExpiringWithinDays != null ? Number(fVal.trainingExpiringWithinDays) : null,
-        checkInsLast30DaysMax: fVal.checkInsLast30DaysMax != null ? Number(fVal.checkInsLast30DaysMax) : null,
+        trainingExpiringWithinDays: this.toOptionalNumber(fVal.trainingExpiringWithinDays),
+        checkInsLast30DaysMax: this.toOptionalNumber(fVal.checkInsLast30DaysMax),
         goalKeyword: fVal.goalKeyword,
         gender: fVal.gender,
         excludeDoNotContact: fVal.excludeDoNotContact

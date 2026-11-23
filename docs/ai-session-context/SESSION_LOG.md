@@ -402,3 +402,40 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - Fixed `LOW_ATTENDANCE` and `Active` subscription filter in `CustomerCareService.filterMembersLocally()` so it strictly checks for an unexpired `m.membershipExpiration` (`>= today`, 37 members) and evaluates `checkInsLast30DaysMax` (`<= 2` visits in the last 30 days, 6 members) instead of matching all 552 `m.membershipStatus === 'Active'` directory profiles.
 - **Pending / Unfinished Work Handed Off**:
   - None.
+
+---
+
+## Session Entry — 2026-11-23 01:05 PM
+- **AI Model**: Antigravity (Gemini 4 Neon)
+- **User Prompt**: Analyze this project and document it (update existing documentation if present, otherwise create).
+- **Actions Taken**:
+  1. Read `AI_INDEX.md`, `docs/ai-session-context/ACTIVE_CONTEXT.md`, `package.json`, `angular.json`, `firebase.json`, `README.md`, and `docs/project-analysis.md`.
+  2. Audited current `gym-app` routes (`app.routes.ts`, `store.routes.ts`, `customer-care.routes.ts`), 19 feature modules, 32 core services, 22 models, Dexie repositories (`member.repository.ts`, `product.repository.ts`), `CartStore`, `members-portal` routes/features, and 35 exported Firebase Cloud Functions (`functions/src/index.ts`, `functions/src/gamification.ts`).
+  3. Rewrote [`docs/project-analysis.md`](../project-analysis.md) from its outdated April 2026 baseline to reflect the full November 2026 architecture.
+  4. Replaced the default Angular CLI [`README.md`](../../README.md) with an accurate project overview, CLI command reference, and documentation map.
+- **Files Modified**:
+  - `docs/project-analysis.md`
+  - `README.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Obstacles / Fixes**: None. Documentation-only update; zero runtime/code risk.
+- **Pending Items**: None from this task.
+
+---
+
+## Session Entry — 2026-11-23 01:20 PM
+- **AI Model**: Antigravity (Gemini 4 Neon)
+- **User Prompt**: Install Node.js to run locally, trace bugs on `/customer-care/create` where Gym Membership Expiration showed no results, and fix them.
+- **Actions Taken**:
+  1. Installed Node.js LTS (`v26.13.1`) via `winget` and started `gym-app` dev server on `http://localhost:4200`.
+  2. Fixed empty-string numeric coercion bug (`Number("") === 0`) in `CampaignCreatorComponent.goToStep3Preview()` by adding `toOptionalNumber()`.
+  3. Fixed contradictory filter state when switching `Gym Subscription Status` to `Inactive` while `expiringWithinDays` was set (and vice versa for `Active` + `expiredDaysMin`/`Max`) in both `campaign-creator.component.ts` and `campaign-creator.component.html`.
+  4. Added Firestore fallback & Dexie cache warming in `CustomerCareService.filterMembersLocally()` when `dexieService.members.toArray()` is empty on direct navigation.
+  5. Fixed falsy `0` check on `[class.pill-danger]` in Step 3 preview badge.
+- **Files Modified**:
+  - `src/app/features/customer-care/pages/campaign-creator/campaign-creator.component.ts`
+  - `src/app/features/customer-care/pages/campaign-creator/campaign-creator.component.html`
+  - `src/app/core/services/customer-care.service.ts`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Obstacles / Fixes**: PowerShell execution policy blocked `npx.ps1`; invoked `C:\Program Files\nodejs\npx.cmd` directly.
+- **Pending Items**: User testing `/customer-care/create` locally at `http://localhost:4200/customer-care/create`.

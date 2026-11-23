@@ -59,11 +59,26 @@ export class CustomerCareService {
    * Filter members locally in Dexie IndexedDB memory for ultra-fast, 0-cost list generation.
    */
   async filterMembersLocally(criteria: CampaignFilterCriteria): Promise<MemberCallSnapshot[]> {
-    if (!this.dexieService.members) {
-      return [];
+    let allMembers: Member[] = [];
+    if (this.dexieService.members) {
+      allMembers = await this.dexieService.members.toArray();
     }
 
-    const allMembers: Member[] = await this.dexieService.members.toArray();
+    // Fallback to Firestore if IndexedDB cache hasn't been populated yet (e.g. direct navigation to /customer-care/create)
+    if (allMembers.length === 0) {
+      try {
+        const membersSnap = await getDocs(collection(this.firestore, 'members'));
+        allMembers = membersSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as Member));
+        if (this.dexieService.members && allMembers.length > 0) {
+          this.dexieService.members.bulkPut(allMembers).catch((e) =>
+            console.warn('Could not warm Dexie members cache:', e)
+          );
+        }
+      } catch (e) {
+        console.warn('Could not fallback-fetch members from Firestore:', e);
+        return [];
+      }
+    }
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const todayMs = todayStart.getTime();
