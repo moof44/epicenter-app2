@@ -154,7 +154,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Remind members whose gym pass expires in the next 1 to 7 days.',
     defaultChannel: 'SMS',
     smsTemplateTaglish:
-      'Hi {firstName}! 👋 Friendly reminder lang po from Epicenter Gym na mag-e-expire na ang gym membership mo on {expirationDate}. Sayang naman ang momentum mo para sa iyong {goal} goal! Daan ka lang sa front desk anytime this week para makapag-renew. See you sa gym! 💪',
+      'Hi {firstName}! Friendly reminder po from Epicenter Gym: mag-e-expire na po ang gym membership niyo on {expirationDate}. Tuloy-tuloy lang po para sa {goal} goal niyo - daan lang sa front desk anytime this week para makapag-renew. See you sa gym!',
     callScriptTaglish:
       'Hello {firstName}, good day! Si {staffName} po ito from Epicenter Gym. Kumusta po ang workouts natin? Tumawag lang po ako for a quick heads-up na mag-e-expire na po ang membership niyo this {expirationDate}. Para tuloy-tuloy po ang progress niyo sa {goal}, gusto niyo po bang i-assist na namin kayo sa renewal pag-visit niyo this week?',
     defaultManagerRemarks:
@@ -172,7 +172,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Encourage members who lapsed in the last 30 days to continue their progress.',
     defaultChannel: 'CALL',
     smsTemplateTaglish:
-      'Hi {firstName}! Na-miss ka na namin dito sa Epicenter Gym! 😊 Napansin namin na nag-expire na ang membership mo last {expirationDate}. Wag nating sayangin yung nasimulan mong progress para sa {goal} mo! Balik ka na this week—ready kami tulungan ka ulit. Reply ka lang here if may questions ka! 💪',
+      'Hi {firstName}! Na-miss ka na namin sa Epicenter Gym. Nag-expire na po ang membership niyo last {expirationDate}. Sayang po ang nasimulan niyo para sa {goal} - balik na po kayo this week, ready ang team tulungan kayo. Reply lang po if may questions!',
     callScriptTaglish:
       'Hi {firstName}, good day! Si {staffName} po from Epicenter Gym. Nangangamusta lang po kami kasi napansin namin na nag-expire na po yung membership niyo last {expirationDate}. Kumusta po kayo? Busy po ba sa work/school lately? Sayang po kasi yung nasimulan ninyong momentum para sa {goal}—kailan po kayo ulit makakadaan para ma-continue natin ang program niyo?',
     defaultManagerRemarks:
@@ -191,7 +191,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Motivate active members who have had 2 or fewer visits recently.',
     defaultChannel: 'CALL',
     smsTemplateTaglish:
-      'Hi {firstName}! 👋 Kumusta ka na? Checking in lang kami from Epicenter Gym! Napansin namin na medyo matagal ka nang hindi nakakapag-check in since {lastCheckInDate}. Active pa ang membership mo at nandito lang ang team para tulungan ka sa {goal} goal mo. See you sa gym this week! 🔥',
+      'Hi {firstName}! Kumusta po? Quick check-in lang from Epicenter Gym. Active pa po ang membership niyo at bihira namin kayong makita lately. Nandito lang po ang team kung kailangan niyo ng tulong sa {goal} routine niyo. Hope to see you sa gym this week!',
     callScriptTaglish:
       'Hello {firstName}! Si {staffName} po ito from Epicenter Gym. Nangangamusta lang po kami! Active pa po kasi ang membership niyo pero napansin namin na last visit niyo pa po ay noong {lastCheckInDate}. Okay lang po ba kayo, or may kailangan po ba kayong adjustment sa workout routine niyo para sa {goal}? Gusto po naming masulit niyo ang membership niyo—kailan po kayo makakapag-workout ulit?',
     defaultManagerRemarks:

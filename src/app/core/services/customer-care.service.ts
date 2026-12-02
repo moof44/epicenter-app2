@@ -591,6 +591,17 @@ export class CustomerCareService {
   // 3. TEMPLATE INTERPOLATION HELPER
   // ══════════════════════════════════════════════════════════════
 
+  private formatReadableYmd(ymd: string | null | undefined, fallback: string): string {
+    if (!ymd) return fallback;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+    if (!match) return ymd;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthIdx = Number(match[2]) - 1;
+    const day = Number(match[3]);
+    if (monthIdx < 0 || monthIdx > 11) return ymd;
+    return `${months[monthIdx]} ${day}, ${match[1]}`;
+  }
+
   interpolateScript(
     template: string,
     member: MemberCallSnapshot,
@@ -602,9 +613,9 @@ export class CustomerCareService {
       .replace(/{firstName}/g, member.firstName || 'Member')
       .replace(/{name}/g, member.name || 'Member')
       .replace(/{goal}/g, member.fitnessGoal || 'fitness')
-      .replace(/{expirationDate}/g, member.membershipExpiration || 'soon')
-      .replace(/{trainingExpirationDate}/g, member.trainingExpiration || 'soon')
-      .replace(/{lastCheckInDate}/g, member.lastCheckInDate || 'recently')
+      .replace(/{expirationDate}/g, this.formatReadableYmd(member.membershipExpiration, 'soon'))
+      .replace(/{trainingExpirationDate}/g, this.formatReadableYmd(member.trainingExpiration, 'soon'))
+      .replace(/{lastCheckInDate}/g, this.formatReadableYmd(member.lastCheckInDate, 'recently'))
       .replace(/{staffName}/g, staffName);
   }
 }

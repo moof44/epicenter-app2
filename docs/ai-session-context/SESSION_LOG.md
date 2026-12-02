@@ -439,3 +439,24 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - `docs/ai-session-context/SESSION_LOG.md`
 - **Obstacles / Fixes**: PowerShell execution policy blocked `npx.ps1`; invoked `C:\Program Files\nodejs\npx.cmd` directly.
 - **Pending Items**: User testing `/customer-care/create` locally at `http://localhost:4200/customer-care/create`.
+
+---
+
+## Session Entry — 2026-12-02 11:52 PM
+- **AI Model**: Antigravity (Gemini 4 Hydrogen)
+- **User Prompt**: Automate weekly generation of `EXPIRING_SOON`, `RECENTLY_EXPIRED`, and `LOW_ATTENDANCE` Customer Care campaigns every Sunday 5 PM PHT with unique titles, and re-evaluate/update the SMS templates.
+- **Actions Taken**:
+  1. Created `functions/src/customer-care-scheduler.ts` with `autoGenerateWeeklyCustomerCareCampaigns` (`0 17 * * 0`, `Asia/Manila`) and `runWeeklyCustomerCareCampaignsNow` (Admin/Manager callable).
+  2. Exported both functions in `functions/src/index.ts`.
+  3. Updated `CAMPAIGN_GOAL_PRESETS` SMS templates in `src/app/core/models/customer-care.model.ts` to GSM-7 safe, polite Taglish (~2 SMS segments).
+  4. Added `formatReadableYmd()` in `CustomerCareService.interpolateScript()` (`src/app/core/services/customer-care.service.ts`) so `YYYY-MM-DD` placeholders render as `Dec 9, 2026`.
+  5. Verified both `npm --prefix functions run build` and `ng build --configuration production` pass with 0 errors.
+- **Files Modified**:
+  - `functions/src/customer-care-scheduler.ts` (new)
+  - `functions/src/index.ts`
+  - `src/app/core/models/customer-care.model.ts`
+  - `src/app/core/services/customer-care.service.ts`
+  - `docs/customer-care-weekly-automation-plan.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Pending Items**: Deploy functions + hosting when ready.

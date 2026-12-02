@@ -1641,3 +1641,8 @@ export const autoRolloverWeeklyShiftSchedule = functions.pubsub
             return null;
         }
     });
+
+export {
+    autoGenerateWeeklyCustomerCareCampaigns,
+    runWeeklyCustomerCareCampaignsNow
+} from './customer-care-scheduler';
