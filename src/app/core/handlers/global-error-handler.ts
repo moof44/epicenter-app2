@@ -83,6 +83,7 @@ export class GlobalErrorHandler implements ErrorHandler {
             // Auto-recover from fatal browser-level IndexedDB backing store lock/corruption
             if (
                 extracted.name === 'IndexedDbTransactionError' ||
+                extracted.name === 'DatabaseClosedError' ||
                 extracted.message.includes('Internal error opening backing store') ||
                 extracted.message.includes('Allocate target')
             ) {
@@ -126,11 +127,14 @@ export class GlobalErrorHandler implements ErrorHandler {
         let severity: 'FATAL' | 'ERROR' | 'WARNING' = 'ERROR';
         if (
             name === 'ChunkLoadError' ||
+            name === 'DatabaseClosedError' ||
+            name === 'IndexedDbTransactionError' ||
             message.includes('Loading chunk') ||
             message.includes('Failed to fetch dynamically imported module') ||
             message.includes('Importing a module script failed') ||
             message.includes('valid JavaScript MIME type') ||
-            message.includes('MIME type')
+            message.includes('MIME type') ||
+            message.includes('Internal error opening backing store')
         ) {
             severity = 'WARNING';
         } else if (name === 'TypeError' || name === 'ReferenceError' || name === 'NullPointerException') {

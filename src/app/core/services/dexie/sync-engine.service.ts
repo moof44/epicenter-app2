@@ -109,6 +109,8 @@ export class SyncEngineService {
                     console.error(`[SyncEngineService] Failed processing outbox item #${item.id}:`, err);
                 }
             }
+        } catch (err) {
+            console.warn('[SyncEngineService] Outbox flush skipped due to IndexedDB error:', err);
         } finally {
             this.isFlushing = false;
         }

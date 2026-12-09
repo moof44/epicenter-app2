@@ -1,7 +1,7 @@
 # Active Context & Current State
 
-> **Last Updated**: 2026-12-09 11:45 PM  
-> **Status**: Healthy / Operational — InBody Scan Compliance Reporting & Daily Notifications Implemented  
+> **Last Updated**: 2026-12-10 02:53 AM  
+> **Status**: Healthy / Operational — Hardened Dexie IndexedDB `DatabaseClosedError` recovery on `/dashboard`  
 > **Active Milestone**: InBody Scan Compliance (Days 1–10) in `/reports` & `onDailySummaryReport`
 
 ---

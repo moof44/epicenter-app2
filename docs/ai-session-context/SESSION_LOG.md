@@ -481,3 +481,24 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - `docs/ai-session-context/ACTIVE_CONTEXT.md`
   - `docs/ai-session-context/SESSION_LOG.md`
 - **Pending Items**: Commit, push, and deploy `functions:onDailySummaryReport,hosting:main`.
+
+
+---
+
+## Session: 2026-12-10 02:53 AM
+- **AI Model**: Antigravity (Gemini)
+- **User Goal**: Trace and fix `DatabaseClosedError: UnknownError Internal error opening backing store for indexedDB.open.` occurring on `/dashboard`.
+- **Actions Taken**:
+  - Traced unhandled Dexie `DatabaseClosedError` paths on `/dashboard` to `ProductRepository.getProductsLive()` (missing `retry`/`catchError` on `liveQuery`), `SyncEngineService.flushOutboxQueue()` (missing `catch` block around `outboxQueueService.getPendingItems()`), and `GlobalErrorHandler` (missing explicit `DatabaseClosedError` classification/recovery).
+  - Hardened `src/app/core/repositories/product.repository.ts`: added `retry({ count: 2, delay: 150 })` and `catchError` with automatic fallback to Firestore `collectionData` on IndexedDB failure; wrapped local cache write helpers (`saveLocal`, `removeLocal`, `deductStockLocal`, `clearLocal`) in `try/catch`.
+  - Hardened `src/app/core/services/dexie/sync-engine.service.ts`: added `catch` block in `flushOutboxQueue()` so IndexedDB errors during background online flushes do not surface as unhandled promise rejections.
+  - Updated `src/app/core/handlers/global-error-handler.ts`: added `DatabaseClosedError` to IndexedDB backing store auto-recovery and downgraded recoverable `DatabaseClosedError` / `IndexedDbTransactionError` / `Internal error opening backing store` to `WARNING` severity.
+  - Verified clean build via `npx ng build` (exit code 0).
+- **Modified Files**:
+  - `src/app/core/repositories/product.repository.ts`
+  - `src/app/core/services/dexie/sync-engine.service.ts`
+  - `src/app/core/handlers/global-error-handler.ts`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Obstacles / Fixes**: None.
+- **Pending Items**: None.

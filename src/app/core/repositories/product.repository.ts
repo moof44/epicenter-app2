@@ -8,7 +8,7 @@ import {
     orderBy,
 } from '@angular/fire/firestore';
 import { liveQuery } from 'dexie';
-import { Observable, from, shareReplay, catchError, of } from 'rxjs';
+import { Observable, from, shareReplay, catchError, of, retry } from 'rxjs';
 import { Product } from '../models/store.model';
 import { AppIndexedDbService } from '../services/dexie/app-indexeddb.service';
 import { createConverter } from '../utils/firestore-converter.utils';
@@ -51,6 +51,17 @@ export class ProductRepository {
                     return products.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
                 })
             ).pipe(
+                retry({ count: 2, delay: 150 }),
+                catchError((err) => {
+                    console.warn('[ProductRepository] liveProducts$ IndexedDB error, falling back to Firestore:', err);
+                    const q = query(this.productsCollection, orderBy('name'));
+                    return collectionData(q, { idField: 'id' }).pipe(
+                        catchError((fsErr) => {
+                            console.warn('[ProductRepository] Firestore fallback error:', fsErr);
+                            return of([]);
+                        })
+                    );
+                }),
                 shareReplay({ bufferSize: 1, refCount: false })
             );
 
@@ -100,7 +111,11 @@ export class ProductRepository {
      */
     async saveLocal(product: Product): Promise<void> {
         if (product.id && this.dbService.products) {
-            await this.dbService.products.put(product);
+            try {
+                await this.dbService.products.put(product);
+            } catch (err) {
+                console.warn('[ProductRepository] saveLocal IndexedDB error ignored:', err);
+            }
         }
     }
 
@@ -109,7 +124,11 @@ export class ProductRepository {
      */
     async removeLocal(id: string): Promise<void> {
         if (this.dbService.products) {
-            await this.dbService.products.delete(id);
+            try {
+                await this.dbService.products.delete(id);
+            } catch (err) {
+                console.warn('[ProductRepository] removeLocal IndexedDB error ignored:', err);
+            }
         }
     }
 
@@ -118,10 +137,14 @@ export class ProductRepository {
      */
     async deductStockLocal(productId: string, quantity: number): Promise<void> {
         if (this.dbService.products) {
-            const product = await this.dbService.products.get(productId);
-            if (product) {
-                const newStock = Math.max(0, product.stock - quantity);
-                await this.dbService.products.update(productId, { stock: newStock });
+            try {
+                const product = await this.dbService.products.get(productId);
+                if (product) {
+                    const newStock = Math.max(0, product.stock - quantity);
+                    await this.dbService.products.update(productId, { stock: newStock });
+                }
+            } catch (err) {
+                console.warn('[ProductRepository] deductStockLocal IndexedDB error ignored:', err);
             }
         }
     }
@@ -131,7 +154,11 @@ export class ProductRepository {
      */
     async clearLocal(): Promise<void> {
         if (this.dbService.products) {
-            await this.dbService.products.clear();
+            try {
+                await this.dbService.products.clear();
+            } catch (err) {
+                console.warn('[ProductRepository] clearLocal IndexedDB error ignored:', err);
+            }
         }
     }
 }
