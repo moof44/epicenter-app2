@@ -153,6 +153,11 @@
        ☀️ 1. DAILY PERFORMANCE VIEW
        ════════════════════════════════════════════════════════════ -->
   <div *ngIf="activeCadence() === 'DAILY' && dailyData() as d" class="cadence-content-deck">
+    <app-inbody-compliance
+      [report]="inBodyReport()"
+      [isLoading]="isInBodyLoading()"
+      (refresh)="loadInBodyCompliance(true)"
+    ></app-inbody-compliance>
     
     <!-- 4 KPI Summary Cards -->
     <div class="summary-cards">
@@ -319,6 +324,11 @@
        🏃 2. WEEKLY PERFORMANCE VIEW
        ════════════════════════════════════════════════════════════ -->
   <div *ngIf="activeCadence() === 'WEEKLY' && weeklyData() as w" class="cadence-content-deck">
+    <app-inbody-compliance
+      [report]="inBodyReport()"
+      [isLoading]="isInBodyLoading()"
+      (refresh)="loadInBodyCompliance(true)"
+    ></app-inbody-compliance>
     
     <!-- 4 KPI Summary Cards -->
     <div class="summary-cards">
@@ -484,6 +494,11 @@
        📈 3. MONTHLY PERFORMANCE VIEW
        ════════════════════════════════════════════════════════════ -->
   <div *ngIf="activeCadence() === 'MONTHLY' && monthlyData() as m" class="cadence-content-deck">
+    <app-inbody-compliance
+      [report]="inBodyReport()"
+      [isLoading]="isInBodyLoading()"
+      (refresh)="loadInBodyCompliance(true)"
+    ></app-inbody-compliance>
     
     <!-- 4 KPI Summary Cards -->
     <div class="summary-cards">

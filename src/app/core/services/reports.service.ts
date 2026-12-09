@@ -5,6 +5,8 @@ import {
   query,
   where,
   getDocs,
+  orderBy,
+  limit,
   Timestamp
 } from '@angular/fire/firestore';
 import { TransactionService } from './transaction.service';
@@ -16,6 +18,49 @@ import { toLocalDateStr } from '../utils/date.utils';
 import { firstValueFrom } from 'rxjs';
 import { SystemAnomaly, IncidentReport } from '../models/incident.model';
 import type { FinancialHealthSummary } from '../models/financial-health.model';
+
+export interface InBodyComplianceMemberRow {
+  memberId: string;
+  memberName: string;
+  membershipExpiration: string | null;
+  visitCount: number;
+  visitDates: string[];
+  checkedInByStaff: string[];
+  scanDate: string | null;
+  scannedBy: string | null;
+  hasImage: boolean;
+  lateScanDate: string | null;
+  lateScannedBy: string | null;
+  lastRecordedScan: string | null;
+  outcome: 'SCANNED_ON_TIME' | 'EXEMPT_ALREADY_SCANNED' | 'MISSED' | 'SCANNED_LATE' | 'PENDING_NOT_CHECKED_IN';
+}
+
+export interface InBodyStaffStat {
+  staffName: string;
+  scansRecorded: number;
+  missedCheckIns: number;
+}
+
+export interface InBodyComplianceReport {
+  mode: 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  windowLabel: string;
+  isOutsideWindow: boolean;
+  isWindowInProgress: boolean;
+  dayOfWindow: number | null;
+  totalActiveCheckedIn: number;
+  scannedOnTimeCount: number;
+  missedCount: number;
+  exemptCount: number;
+  lateCatchUpCount: number;
+  pendingCount: number;
+  complianceRate: number | null;
+  staffLeaderboard: InBodyStaffStat[];
+  scannedMembers: InBodyComplianceMemberRow[];
+  missedMembers: InBodyComplianceMemberRow[];
+  exemptMembers: InBodyComplianceMemberRow[];
+  pendingMembers: InBodyComplianceMemberRow[];
+  lateOnlyMembers: InBodyComplianceMemberRow[];
+}
 
 export interface UnrenewedMember {
   memberId: string;
@@ -939,5 +984,324 @@ export class ReportsService {
         members: unrenewedMembers
       }
     };
+  }
+
+  private inBodyCache = new Map<string, { data: InBodyComplianceReport; fetchedAt: number }>();
+  private readonly INBODY_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  private parseFirestoreDate(raw: any): Date | null {
+    if (!raw) return null;
+    if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+    if (typeof raw?.toDate === 'function') {
+      const d = raw.toDate();
+      return isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof raw?.seconds === 'number') {
+      return new Date(raw.seconds * 1000);
+    }
+    const d = new Date(raw);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  private toYmd(d: Date | null): string | null {
+    if (!d) return null;
+    return toLocalDateStr(d);
+  }
+
+  /**
+   * Computes InBody Scan Compliance (1st-10th window) for DAILY, WEEKLY, or MONTHLY views.
+   * Uses point-in-time attendance.memberExpiration snapshots and strictly separates on-time vs late scans.
+   */
+  async getInBodyComplianceReport(
+    startDate: Date,
+    endDate: Date,
+    mode: 'DAILY' | 'WEEKLY' | 'MONTHLY',
+    forceRefresh = false
+  ): Promise<InBodyComplianceReport> {
+    const startYmd = toLocalDateStr(startDate);
+    const endYmd = toLocalDateStr(endDate);
+    const cacheKey = `${mode}:${startYmd}:${endYmd}`;
+
+    if (!forceRefresh) {
+      const cached = this.inBodyCache.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < this.INBODY_CACHE_TTL_MS) {
+        return cached.data;
+      }
+    }
+
+    const today = new Date();
+    const todayYmd = toLocalDateStr(today);
+
+    // Determine effective compliance window dates intersecting [startYmd..endYmd]
+    let evalStartYmd = startYmd;
+    let evalEndYmd = endYmd;
+    let windowMonthPrefix = startYmd.slice(0, 7); // YYYY-MM
+    let isOutsideWindow = false;
+    let windowLabel = '';
+
+    if (mode === 'MONTHLY') {
+      windowMonthPrefix = startYmd.slice(0, 7);
+      evalStartYmd = `${windowMonthPrefix}-01`;
+      evalEndYmd = `${windowMonthPrefix}-10`;
+      const monthName = startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+      windowLabel = `${monthName} (Days 1–10)`;
+    } else if (mode === 'DAILY') {
+      const dayNum = Number(startYmd.slice(8, 10));
+      isOutsideWindow = dayNum > 10;
+      windowLabel = startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    } else {
+      // WEEKLY: find days inside [startDate..endDate] whose day-of-month is 1..10
+      const windowDates: string[] = [];
+      const cur = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+      const endBound = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+      while (cur <= endBound) {
+        if (cur.getDate() >= 1 && cur.getDate() <= 10) {
+          windowDates.push(toLocalDateStr(cur));
+        }
+        cur.setDate(cur.getDate() + 1);
+      }
+      if (windowDates.length === 0) {
+        isOutsideWindow = true;
+        windowLabel = `${startYmd} to ${endYmd}`;
+      } else {
+        evalStartYmd = windowDates[0];
+        evalEndYmd = windowDates[windowDates.length - 1];
+        windowMonthPrefix = evalEndYmd.slice(0, 7);
+        windowLabel = `Window Days ${evalStartYmd.slice(5)} to ${evalEndYmd.slice(5)}`;
+      }
+    }
+
+    const monthStartYmd = `${windowMonthPrefix}-01`;
+    const monthWindowEndYmd = `${windowMonthPrefix}-10`;
+    const monthEndYmd = `${windowMonthPrefix}-31`;
+    const isCurrentMonth = todayYmd.slice(0, 7) === windowMonthPrefix;
+    const todayDay = Number(todayYmd.slice(8, 10));
+    const isWindowInProgress = isCurrentMonth && todayDay >= 1 && todayDay <= 10;
+    const dayOfWindow = isWindowInProgress ? todayDay : null;
+
+    // 1. Load members from Dexie (0 Firestore reads) with Firestore fallback
+    let allMembers: any[] = [];
+    try {
+      allMembers = await firstValueFrom(this.memberRepository.getMembersLive());
+    } catch {
+      const snap = await getDocs(collection(this.firestore, 'members'));
+      allMembers = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+    }
+
+    const memberMap = new Map<string, { name: string; curExp: string | null }>();
+    allMembers.forEach((m) => {
+      if (!m?.id) return;
+      memberMap.set(m.id, {
+        name: (m.name || '').trim() || 'Unknown',
+        curExp: this.toYmd(this.parseFirestoreDate(m.membershipExpiration))
+      });
+    });
+
+    // 2. Query attendance for the evaluated range
+    const attQuery = query(
+      collection(this.firestore, 'attendance'),
+      where('date', '>=', evalStartYmd),
+      where('date', '<=', evalEndYmd)
+    );
+    const attSnap = await getDocs(attQuery);
+
+    // Filter to eligible (non-walk-in) check-ins using point-in-time snapshot first
+    const checkInsByMember = new Map<string, { date: string; by: string }[]>();
+    attSnap.forEach((docSnap) => {
+      const a = docSnap.data() as any;
+      if (!a.memberId || !a.date) return;
+      const snapExp = this.toYmd(this.parseFirestoreDate(a.memberExpiration));
+      const curExp = memberMap.get(a.memberId)?.curExp || null;
+      const isEligible = snapExp ? snapExp >= a.date : curExp !== null && curExp >= a.date;
+      if (!isEligible) return;
+
+      const list = checkInsByMember.get(a.memberId) || [];
+      list.push({ date: a.date, by: a.checkedInBy?.name || 'Unknown' });
+      checkInsByMember.set(a.memberId, list);
+    });
+
+    // 3. Query measurements strictly for distinct eligible checked-in members
+    const eligibleIds = [...checkInsByMember.keys()];
+    const scannedMembers: InBodyComplianceMemberRow[] = [];
+    const missedMembers: InBodyComplianceMemberRow[] = [];
+    const exemptMembers: InBodyComplianceMemberRow[] = [];
+    const lateOnlyMembers: InBodyComplianceMemberRow[] = [];
+
+    const staffScansMap = new Map<string, number>();
+    const staffMissedMap = new Map<string, number>();
+
+    await Promise.all(
+      eligibleIds.map(async (memberId) => {
+        const info = memberMap.get(memberId) || { name: memberId, curExp: null };
+        const visits = (checkInsByMember.get(memberId) || []).sort((a, b) => a.date.localeCompare(b.date));
+        const visitDates = visits.map((v) => v.date);
+        const checkedInByStaff = [...new Set(visits.map((v) => v.by))];
+
+        const mSnap = await getDocs(
+          query(collection(this.firestore, `members/${memberId}/measurements`), orderBy('date', 'desc'), limit(10))
+        );
+
+        let scanInRange: { date: string; by: string; hasImage: boolean } | null = null;
+        let scanEarlierInWindow: { date: string; by: string; hasImage: boolean } | null = null;
+        let lateScan: { date: string; by: string } | null = null;
+        let lastRecordedScan: string | null = null;
+
+        mSnap.forEach((d) => {
+          const data = d.data() as any;
+          const ymd = this.toYmd(this.parseFirestoreDate(data.date));
+          if (!ymd) return;
+          if (!lastRecordedScan) lastRecordedScan = ymd;
+          const by = data.createdBy?.name || 'Unknown';
+          const hasImage = !!(data.reportImageUrl || data.scanImageUrl || data.imageUrl);
+
+          if (!isOutsideWindow) {
+            if (ymd >= evalStartYmd && ymd <= evalEndYmd && ymd <= monthWindowEndYmd && !scanInRange) {
+              scanInRange = { date: ymd, by, hasImage };
+            } else if (ymd >= monthStartYmd && ymd < evalStartYmd && !scanEarlierInWindow) {
+              scanEarlierInWindow = { date: ymd, by, hasImage };
+            } else if (ymd > monthWindowEndYmd && ymd <= monthEndYmd && !lateScan) {
+              lateScan = { date: ymd, by };
+            }
+          } else {
+            // Outside 1-10 window: track late catch-up scans in the queried range
+            if (ymd >= evalStartYmd && ymd <= evalEndYmd && !lateScan) {
+              lateScan = { date: ymd, by };
+            }
+          }
+        });
+
+        const baseRow = {
+          memberId,
+          memberName: info.name,
+          membershipExpiration: info.curExp,
+          visitCount: visits.length,
+          visitDates,
+          checkedInByStaff,
+          lastRecordedScan
+        };
+
+        if (isOutsideWindow) {
+          if (lateScan) {
+            const ls = lateScan as { date: string; by: string };
+            lateOnlyMembers.push({
+              ...baseRow,
+              scanDate: ls.date,
+              scannedBy: ls.by,
+              hasImage: false,
+              lateScanDate: ls.date,
+              lateScannedBy: ls.by,
+              outcome: 'SCANNED_LATE'
+            });
+          }
+          return;
+        }
+
+        if (scanInRange) {
+          const sr = scanInRange as { date: string; by: string; hasImage: boolean };
+          staffScansMap.set(sr.by, (staffScansMap.get(sr.by) || 0) + 1);
+          scannedMembers.push({
+            ...baseRow,
+            scanDate: sr.date,
+            scannedBy: sr.by,
+            hasImage: sr.hasImage,
+            lateScanDate: null,
+            lateScannedBy: null,
+            outcome: 'SCANNED_ON_TIME'
+          });
+        } else if (scanEarlierInWindow) {
+          const se = scanEarlierInWindow as { date: string; by: string; hasImage: boolean };
+          exemptMembers.push({
+            ...baseRow,
+            scanDate: se.date,
+            scannedBy: se.by,
+            hasImage: se.hasImage,
+            lateScanDate: null,
+            lateScannedBy: null,
+            outcome: 'EXEMPT_ALREADY_SCANNED'
+          });
+        } else {
+          checkedInByStaff.forEach((s) => staffMissedMap.set(s, (staffMissedMap.get(s) || 0) + 1));
+          const ls = lateScan as { date: string; by: string } | null;
+          missedMembers.push({
+            ...baseRow,
+            scanDate: null,
+            scannedBy: null,
+            hasImage: false,
+            lateScanDate: ls?.date || null,
+            lateScannedBy: ls?.by || null,
+            outcome: 'MISSED'
+          });
+        }
+      })
+    );
+
+    // 4. Pending (not yet checked in) active members — only when current month's 1-10 window is in progress
+    const pendingMembers: InBodyComplianceMemberRow[] = [];
+    if (isWindowInProgress && mode === 'MONTHLY') {
+      memberMap.forEach((info, memberId) => {
+        if (checkInsByMember.has(memberId)) return;
+        if (info.curExp && info.curExp >= todayYmd) {
+          pendingMembers.push({
+            memberId,
+            memberName: info.name,
+            membershipExpiration: info.curExp,
+            visitCount: 0,
+            visitDates: [],
+            checkedInByStaff: [],
+            scanDate: null,
+            scannedBy: null,
+            hasImage: false,
+            lateScanDate: null,
+            lateScannedBy: null,
+            lastRecordedScan: null,
+            outcome: 'PENDING_NOT_CHECKED_IN'
+          });
+        }
+      });
+      pendingMembers.sort((a, b) => (a.membershipExpiration || '').localeCompare(b.membershipExpiration || ''));
+    }
+
+    scannedMembers.sort((a, b) => (a.scanDate || '').localeCompare(b.scanDate || '') || a.memberName.localeCompare(b.memberName));
+    missedMembers.sort((a, b) => b.visitCount - a.visitCount || a.memberName.localeCompare(b.memberName));
+    exemptMembers.sort((a, b) => a.memberName.localeCompare(b.memberName));
+
+    const allStaffNames = new Set<string>([...staffScansMap.keys(), ...staffMissedMap.keys()]);
+    const staffLeaderboard: InBodyStaffStat[] = [...allStaffNames]
+      .map((staffName) => ({
+        staffName,
+        scansRecorded: staffScansMap.get(staffName) || 0,
+        missedCheckIns: staffMissedMap.get(staffName) || 0
+      }))
+      .sort((a, b) => b.scansRecorded - a.scansRecorded || a.missedCheckIns - b.missedCheckIns);
+
+    const denominator = scannedMembers.length + missedMembers.length;
+    const complianceRate = denominator > 0 ? Math.round((scannedMembers.length / denominator) * 1000) / 10 : null;
+    const lateCatchUpCount = isOutsideWindow
+      ? lateOnlyMembers.length
+      : missedMembers.filter((m) => m.lateScanDate !== null).length;
+
+    const report: InBodyComplianceReport = {
+      mode,
+      windowLabel,
+      isOutsideWindow,
+      isWindowInProgress,
+      dayOfWindow,
+      totalActiveCheckedIn: eligibleIds.length,
+      scannedOnTimeCount: scannedMembers.length,
+      missedCount: missedMembers.length,
+      exemptCount: exemptMembers.length,
+      lateCatchUpCount,
+      pendingCount: pendingMembers.length,
+      complianceRate,
+      staffLeaderboard,
+      scannedMembers,
+      missedMembers,
+      exemptMembers,
+      pendingMembers,
+      lateOnlyMembers
+    };
+
+    this.inBodyCache.set(cacheKey, { data: report, fetchedAt: Date.now() });
+    return report;
   }
 }

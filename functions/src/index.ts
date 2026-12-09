@@ -1,6 +1,7 @@
 import * as functions from 'firebase-functions/v1';
 import * as admin from 'firebase-admin';
 import { sendNotificationsToRoles } from './helpers/notifier';
+import { runDailyInBodyComplianceNotification } from './inbody-compliance';
 import { evaluateAttendance } from './utils/attendance-evaluator';
 
 admin.initializeApp();
@@ -931,6 +932,13 @@ export const onDailySummaryReport = functions.pubsub.schedule('0 21 * * *')
                 }
             });
             console.log('Daily summary successfully dispatched:', body);
+
+            // 5. InBody Scan Compliance Notification (Days 1-10 only, isolated)
+            try {
+                await runDailyInBodyComplianceNotification(db, dateStr);
+            } catch (inbodyErr) {
+                console.error('Failed to compile InBody daily compliance notification:', inbodyErr);
+            }
         } catch (err) {
             console.error('Failed to compile daily operations summary:', err);
         }

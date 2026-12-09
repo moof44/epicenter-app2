@@ -1,0 +1,256 @@
+<section class="inbody-card" *ngIf="report() as r">
+  <header class="inbody-header">
+    <div class="header-title-wrap">
+      <mat-icon class="header-icon">monitor_weight</mat-icon>
+      <div>
+        <h3 class="inbody-title">
+          InBody Scan Compliance
+          <span class="window-badge">{{ r.windowLabel }}</span>
+          <span class="progress-badge" *ngIf="r.isWindowInProgress && r.dayOfWindow">
+            Day {{ r.dayOfWindow }} of 10
+          </span>
+        </h3>
+        <p class="inbody-subtitle">
+          Active (non-walk-in) member body scan tracking for the 1st–10th monthly window.
+        </p>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button
+        type="button"
+        class="btn-icon-action"
+        (click)="onRefresh()"
+        [disabled]="isLoading()"
+        matTooltip="Refresh compliance data"
+      >
+        <mat-icon>refresh</mat-icon>
+      </button>
+      <button
+        type="button"
+        class="btn-icon-action"
+        (click)="toggleExpand()"
+        [matTooltip]="isExpanded() ? 'Collapse' : 'Expand'"
+      >
+        <mat-icon>{{ isExpanded() ? 'expand_less' : 'expand_more' }}</mat-icon>
+      </button>
+    </div>
+  </header>
+
+  <div class="inbody-body" *ngIf="isExpanded()">
+    <!-- Outside 1st-10th Window Notice -->
+    <div class="outside-notice" *ngIf="r.isOutsideWindow">
+      <mat-icon class="notice-icon">info</mat-icon>
+      <div class="notice-text">
+        <strong>Outside the 1st–10th compliance window.</strong>
+        <span *ngIf="r.lateOnlyMembers.length > 0">
+          {{ r.lateOnlyMembers.length }} late catch-up scan(s) were recorded in this period (excluded from on-time compliance).
+        </span>
+        <span *ngIf="r.lateOnlyMembers.length === 0">
+          No late catch-up scans were recorded in this period.
+        </span>
+      </div>
+    </div>
+
+    <!-- KPI Grid (4-Screen Responsive) -->
+    <div class="kpi-grid" *ngIf="!r.isOutsideWindow">
+      <div class="kpi-tile">
+        <span class="kpi-label">On-Time Compliance</span>
+        <span
+          class="kpi-value"
+          [class.val-good]="r.complianceRate !== null && r.complianceRate >= 70"
+          [class.val-warn]="r.complianceRate !== null && r.complianceRate >= 40 && r.complianceRate < 70"
+          [class.val-bad]="r.complianceRate !== null && r.complianceRate < 40"
+        >
+          {{ r.complianceRate !== null ? r.complianceRate + '%' : 'N/A' }}
+        </span>
+        <span class="kpi-sub">{{ r.scannedOnTimeCount }} of {{ r.scannedOnTimeCount + r.missedCount }} due</span>
+      </div>
+
+      <div class="kpi-tile">
+        <span class="kpi-label">Scanned On-Time</span>
+        <span class="kpi-value val-good">{{ r.scannedOnTimeCount }}</span>
+        <span class="kpi-sub" *ngIf="r.exemptCount > 0">+{{ r.exemptCount }} already scanned earlier</span>
+        <span class="kpi-sub" *ngIf="r.exemptCount === 0">Within Days 1–10</span>
+      </div>
+
+      <div class="kpi-tile">
+        <span class="kpi-label">Missed Active</span>
+        <span class="kpi-value" [class.val-bad]="r.missedCount > 0" [class.val-good]="r.missedCount === 0">
+          {{ r.missedCount }}
+        </span>
+        <span class="kpi-sub" *ngIf="r.lateCatchUpCount > 0">{{ r.lateCatchUpCount }} caught up late (11–31)</span>
+        <span class="kpi-sub" *ngIf="r.lateCatchUpCount === 0">Checked in without scan</span>
+      </div>
+
+      <div class="kpi-tile">
+        <span class="kpi-label">{{ r.mode === 'MONTHLY' && r.isWindowInProgress ? 'Not Yet Checked In' : 'Active Check-Ins' }}</span>
+        <span class="kpi-value val-cyan">
+          {{ r.mode === 'MONTHLY' && r.isWindowInProgress ? r.pendingCount : r.totalActiveCheckedIn }}
+        </span>
+        <span class="kpi-sub">
+          {{ r.mode === 'MONTHLY' && r.isWindowInProgress ? 'Pending for remaining days' : 'Eligible members visited' }}
+        </span>
+      </div>
+    </div>
+
+    <!-- Staff Scan Attribution Strip -->
+    <div class="staff-strip" *ngIf="!r.isOutsideWindow && r.staffLeaderboard.length > 0">
+      <span class="strip-label">Staff Attribution:</span>
+      <div class="staff-chips">
+        <span class="staff-chip" *ngFor="let s of r.staffLeaderboard">
+          <strong class="staff-name">{{ s.staffName }}</strong>
+          <span class="chip-scanned">{{ s.scansRecorded }} scanned</span>
+          <span class="chip-missed" *ngIf="s.missedCheckIns > 0">{{ s.missedCheckIns }} missed</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Tab Switcher -->
+    <div class="tab-bar" *ngIf="!r.isOutsideWindow">
+      <button
+        type="button"
+        class="tab-btn"
+        [class.active]="activeTab() === 'MISSED'"
+        (click)="activeTab.set('MISSED')"
+      >
+        Missed ({{ r.missedCount }})
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        [class.active]="activeTab() === 'SCANNED'"
+        (click)="activeTab.set('SCANNED')"
+      >
+        Scanned ({{ r.scannedOnTimeCount }})
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        *ngIf="r.exemptCount > 0"
+        [class.active]="activeTab() === 'EXEMPT'"
+        (click)="activeTab.set('EXEMPT')"
+      >
+        Already Scanned ({{ r.exemptCount }})
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        *ngIf="r.pendingCount > 0"
+        [class.active]="activeTab() === 'PENDING'"
+        (click)="activeTab.set('PENDING')"
+      >
+        Pending ({{ r.pendingCount }})
+      </button>
+    </div>
+
+    <!-- Missed Table -->
+    <div class="table-scroll" *ngIf="!r.isOutsideWindow && activeTab() === 'MISSED'">
+      <p class="empty-msg" *ngIf="r.missedMembers.length === 0">
+        No missed active members in this period.
+      </p>
+      <table class="compliance-table" *ngIf="r.missedMembers.length > 0">
+        <thead>
+          <tr>
+            <th class="sticky-col">Member</th>
+            <th>Pass Expires</th>
+            <th>Visits</th>
+            <th>Checked In By</th>
+            <th>Last Scan</th>
+            <th *ngIf="r.mode === 'MONTHLY'">Late Catch-Up</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let m of r.missedMembers">
+            <td class="sticky-col">
+              <a [routerLink]="['/members', m.memberId, 'progress']" class="member-link">{{ m.memberName }}</a>
+            </td>
+            <td>{{ m.membershipExpiration || '—' }}</td>
+            <td>{{ m.visitCount }}</td>
+            <td>{{ m.checkedInByStaff.join(', ') }}</td>
+            <td>{{ m.lastRecordedScan || 'None' }}</td>
+            <td *ngIf="r.mode === 'MONTHLY'">
+              <span class="late-pill" *ngIf="m.lateScanDate">{{ m.lateScanDate }} ({{ m.lateScannedBy }})</span>
+              <span *ngIf="!m.lateScanDate">None</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Scanned Table -->
+    <div class="table-scroll" *ngIf="!r.isOutsideWindow && activeTab() === 'SCANNED'">
+      <p class="empty-msg" *ngIf="r.scannedMembers.length === 0">
+        No on-time InBody scans recorded in this period.
+      </p>
+      <table class="compliance-table" *ngIf="r.scannedMembers.length > 0">
+        <thead>
+          <tr>
+            <th class="sticky-col">Member</th>
+            <th>Scan Date</th>
+            <th>Recorded By</th>
+            <th>Image</th>
+            <th>Visits</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let m of r.scannedMembers">
+            <td class="sticky-col">
+              <a [routerLink]="['/members', m.memberId, 'progress']" class="member-link">{{ m.memberName }}</a>
+            </td>
+            <td>{{ m.scanDate }}</td>
+            <td>{{ m.scannedBy }}</td>
+            <td>{{ m.hasImage ? 'Yes' : 'No' }}</td>
+            <td>{{ m.visitCount }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Exempt Table -->
+    <div class="table-scroll" *ngIf="!r.isOutsideWindow && activeTab() === 'EXEMPT'">
+      <table class="compliance-table" *ngIf="r.exemptMembers.length > 0">
+        <thead>
+          <tr>
+            <th class="sticky-col">Member</th>
+            <th>Earlier Scan Date</th>
+            <th>Recorded By</th>
+            <th>Visits in Range</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let m of r.exemptMembers">
+            <td class="sticky-col">
+              <a [routerLink]="['/members', m.memberId, 'progress']" class="member-link">{{ m.memberName }}</a>
+            </td>
+            <td>{{ m.scanDate }}</td>
+            <td>{{ m.scannedBy }}</td>
+            <td>{{ m.visitCount }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pending Table -->
+    <div class="table-scroll" *ngIf="!r.isOutsideWindow && activeTab() === 'PENDING'">
+      <table class="compliance-table" *ngIf="r.pendingMembers.length > 0">
+        <thead>
+          <tr>
+            <th class="sticky-col">Member</th>
+            <th>Pass Expires</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let m of r.pendingMembers">
+            <td class="sticky-col">
+              <a [routerLink]="['/members', m.memberId, 'progress']" class="member-link">{{ m.memberName }}</a>
+            </td>
+            <td>{{ m.membershipExpiration || '—' }}</td>
+            <td>Not yet checked in</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

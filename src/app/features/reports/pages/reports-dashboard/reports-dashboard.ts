@@ -11,7 +11,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatMenuModule } from '@angular/material/menu';
 import { FormsModule, ReactiveFormsModule, FormGroup, FormControl } from '@angular/forms';
-import { ReportsService, DailyPerformanceResult, WeeklyPerformanceResult, MonthlyPerformanceResult } from '../../../../core/services/reports.service';
+import { ReportsService, DailyPerformanceResult, WeeklyPerformanceResult, MonthlyPerformanceResult, InBodyComplianceReport } from '../../../../core/services/reports.service';
 import { ReportAiExportService, ExportFormat } from '../../../../core/services/report-ai-export.service';
 import { IncidentService } from '../../../../core/services/incident.service';
 import { SettingsService } from '../../../../core/services/settings.service';
@@ -22,6 +22,7 @@ import { SalesPerformanceComponent } from '../../components/sales-performance/sa
 import { StaffSalesComponent } from '../../components/staff-sales/staff-sales';
 import { ProductBreakdownComponent } from '../../components/product-breakdown/product-breakdown';
 import { MemberAttendanceComponent } from '../../components/member-attendance/member-attendance';
+import { InBodyComplianceComponent } from '../../components/inbody-compliance/inbody-compliance';
 import { IncidentReport } from '../../../../core/models/incident.model';
 import { toLocalDateStr } from '../../../../core/utils/date.utils';
 import { firstValueFrom } from 'rxjs';
@@ -50,7 +51,8 @@ export type PerformanceCadence = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
     SalesPerformanceComponent,
     StaffSalesComponent,
     ProductBreakdownComponent,
-    MemberAttendanceComponent
+    MemberAttendanceComponent,
+    InBodyComplianceComponent
   ],
   templateUrl: './reports-dashboard.html',
   styleUrl: './reports-dashboard.css',
@@ -86,6 +88,8 @@ export class ReportsDashboardComponent implements OnInit {
   dailyData = signal<DailyPerformanceResult | null>(null);
   weeklyData = signal<WeeklyPerformanceResult | null>(null);
   monthlyData = signal<MonthlyPerformanceResult | null>(null);
+  inBodyReport = signal<InBodyComplianceReport | null>(null);
+  isInBodyLoading = signal<boolean>(false);
 
   // Unrenewed Subscriptions & Training State
   unrenewedFilter = signal<'ALL' | 'MEMBERSHIP' | 'TRAINING'>('ALL');
@@ -204,16 +208,52 @@ export class ReportsDashboardComponent implements OnInit {
     switch (this.activeCadence()) {
       case 'DAILY':
         this.loadDailyPerformance();
+        this.loadInBodyCompliance();
         break;
       case 'WEEKLY':
         this.loadWeeklyPerformance();
+        this.loadInBodyCompliance();
         break;
       case 'MONTHLY':
         this.loadMonthlyPerformance();
+        this.loadInBodyCompliance();
         break;
       case 'CUSTOM':
+        this.inBodyReport.set(null);
         this.loadCustomRangeReport();
         break;
+    }
+  }
+
+  async loadInBodyCompliance(forceRefresh = false) {
+    const cadence = this.activeCadence();
+    if (cadence === 'CUSTOM') {
+      this.inBodyReport.set(null);
+      return;
+    }
+
+    this.isInBodyLoading.set(true);
+    try {
+      let start: Date;
+      let end: Date;
+      if (cadence === 'DAILY') {
+        start = this.selectedDailyDate();
+        end = start;
+      } else if (cadence === 'WEEKLY') {
+        const { monday, sunday } = this.weekRange();
+        start = monday;
+        end = sunday;
+      } else {
+        start = new Date(this.selectedMonthlyYear(), this.selectedMonthlyMonth(), 1);
+        end = new Date(this.selectedMonthlyYear(), this.selectedMonthlyMonth() + 1, 0);
+      }
+
+      const data = await this.reportsService.getInBodyComplianceReport(start, end, cadence, forceRefresh);
+      this.inBodyReport.set(data);
+    } catch (err) {
+      console.warn('[ReportsDashboard] Failed to load InBody compliance report:', err);
+    } finally {
+      this.isInBodyLoading.set(false);
     }
   }
 

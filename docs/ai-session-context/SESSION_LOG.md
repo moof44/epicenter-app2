@@ -460,3 +460,24 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - `docs/ai-session-context/ACTIVE_CONTEXT.md`
   - `docs/ai-session-context/SESSION_LOG.md`
 - **Pending Items**: Deploy functions + hosting when ready.
+
+---
+
+## Session Entry — 2026-12-09 11:45 PM
+- **AI Model**: Antigravity (Gemini 4 Neon)
+- **User Prompt**: Implement InBody Scan Compliance (1st–10th monthly window) in Daily/Weekly/Monthly reports and daily 9 PM notifications (Rev 2 plan incorporating Codex review).
+- **Actions Taken**:
+  1. Created `functions/src/inbody-compliance.ts` with idempotent Firestore run-lock (`system_jobs/inbody_daily_notif/runs/{YYYY-MM-DD}`), point-in-time `attendance.memberExpiration` eligibility, `createdBy.name` attribution, and privacy-safe aggregate-only notifications for `ADMIN`/`MANAGER`.
+  2. Hooked `runDailyInBodyComplianceNotification()` into `onDailySummaryReport` in `functions/src/index.ts` (isolated `try/catch`, days 1–10 only).
+  3. Added `getInBodyComplianceReport(start, end, mode, forceRefresh)` with 5-minute TTL cache in `src/app/core/services/reports.service.ts`, strictly separating on-time (`1–10`) vs. late (`11–31`) scans, exempt already-scanned members, and pending active members.
+  4. Created 4-screen responsive, token-compliant `InBodyComplianceComponent` (`src/app/features/reports/components/inbody-compliance/`) and integrated it into Daily, Weekly, and Monthly views in `ReportsDashboardComponent`.
+- **Files Modified**:
+  - `functions/src/inbody-compliance.ts` (new)
+  - `functions/src/index.ts`
+  - `src/app/core/services/reports.service.ts`
+  - `src/app/features/reports/components/inbody-compliance/inbody-compliance.{ts,html,css}` (new)
+  - `src/app/features/reports/pages/reports-dashboard/reports-dashboard.{ts,html}`
+  - `docs/inbody-scan-compliance-reporting-plan.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Pending Items**: Commit, push, and deploy `functions:onDailySummaryReport,hosting:main`.
