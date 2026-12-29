@@ -608,3 +608,35 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - `docs/ai-session-context/SESSION_LOG.md`
 - **Decisions / Pending Items**:
   - Cleared for production deployment. Note: `.firebase/hosting.*.cache` files are local Firebase deploy caches and do not need to be committed.
+
+
+---
+
+## Session: 2026-12-30 01:23 AM
+- **AI Model**: Gemini
+- **User Prompt**: Commit, push, and deploy to production.
+- **Actions Taken**:
+  - Committed all 8 feature/doc files (`a152cd2`: `feat(shift): enforce mandatory blind denomination cash count and recount flow`) and pushed to `origin/master`.
+  - Deployed `gym-app` (`hosting:main`) to Firebase Hosting via `npx firebase-tools deploy --only hosting:main`.
+- **Modified Files**:
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions / Pending Items**:
+  - Live at `https://epicenter-app.web.app`.
+
+
+---
+
+## Session: 2026-12-30 04:20 AM
+- **AI Model**: Gemini
+- **User Prompt**: Move `autoRolloverWeeklyShiftSchedule` from Saturday 7:00 PM PHT to Saturday 6:00 AM PHT and confirm it skips if next week's schedule already exists.
+- **Actions Taken**:
+  - Verified `autoRolloverWeeklyShiftSchedule` checks `weekly_schedules/{nextStartDate}_{nextEndDate}` and skips duplication if the document already exists.
+  - Updated cron expression in `functions/src/index.ts` from `0 19 * * 6` to `0 6 * * 6` (`Asia/Manila`) and updated log/metadata labels to `Saturday 6AM PHT`.
+  - Deployed `functions:autoRolloverWeeklyShiftSchedule` via `npx firebase-tools deploy --only functions:autoRolloverWeeklyShiftSchedule` — succeeded.
+- **Modified Files**:
+  - `functions/src/index.ts`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions / Pending Items**:
+  - Live in production on Cloud Scheduler (`0 6 * * 6` `Asia/Manila`).

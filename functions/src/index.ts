@@ -1512,15 +1512,15 @@ export const syncAllMembersProgressScans = functions.https.onCall(async (data: a
 });
 
 /**
- * Scheduled Cloud Function running every Saturday at 7:00 PM Manila Time.
+ * Scheduled Cloud Function running every Saturday at 6:00 AM Manila Time.
  * Automatically duplicates the current week's shift schedule into next week if not already created.
  */
 export const autoRolloverWeeklyShiftSchedule = functions.pubsub
-    .schedule('0 19 * * 6')
+    .schedule('0 6 * * 6')
     .timeZone('Asia/Manila')
     .onRun(async (context) => {
         const db = admin.firestore();
-        console.log('Running autoRolloverWeeklyShiftSchedule (Saturday 7:00 PM PHT)...');
+        console.log('Running autoRolloverWeeklyShiftSchedule (Saturday 6:00 AM PHT)...');
 
         try {
             // Get Manila now
@@ -1627,7 +1627,7 @@ export const autoRolloverWeeklyShiftSchedule = functions.pubsub
                 status: 'PUBLISHED',
                 assignments: nextAssignments,
                 createdBy: 'system_auto_scheduler',
-                createdByName: 'Auto Scheduler (Saturday 7PM PHT)',
+                createdByName: 'Auto Scheduler (Saturday 6AM PHT)',
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp()
             };

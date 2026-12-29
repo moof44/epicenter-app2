@@ -1,8 +1,8 @@
 # Active Context & Current State
 
-> **Last Updated**: 2026-12-29 11:28 PM  
-> **Status**: Healthy / Production-Ready — Audited Mandatory Blind Cash Count changes, fixed 4 edge-case bugs (Firestore `undefined` shiftId in closing admin notifications, async handover race condition, negative/null numeric input sanitization, and `currentShift$` subscription cleanup). Both `gym-app` and `members-portal` production builds verified clean.  
-> **Active Milestone**: Shift Management Mandatory Blind Cash Count Enforcement (Audited & Ready for Prod)
+> **Last Updated**: 2026-12-30 04:20 AM  
+> **Status**: Healthy / Deployed to Production — Updated `autoRolloverWeeklyShiftSchedule` Cloud Function from Saturday 7:00 PM PHT to Saturday 6:00 AM PHT (`0 6 * * 6`) and deployed to Firebase Functions.  
+> **Active Milestone**: Shift Management & Schedule Automation (Live in Production)
 
 ---
 
