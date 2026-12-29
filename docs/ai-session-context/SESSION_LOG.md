@@ -502,3 +502,109 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - `docs/ai-session-context/SESSION_LOG.md`
 - **Obstacles / Fixes**: None.
 - **Pending Items**: None.
+
+---
+
+## Session: 2026-12-14 10:25 PM
+- **AI Model / Tool**: Gemini 4 Neon (Low)
+- **User Goal**: Trace the Dec 14, 2026 shift overage (`+₱180.00`) for Lauren Val Manuel in production Firestore (`epicenter-app`), which was tagged as a bug.
+- **Actions Taken**:
+  - Queried production Firestore `shifts` and `transactions` collections via REST API (read-only).
+  - Inspected full shift document `shifts/EePAy3IR3cX4bRDElCRb` and previous shift `shifts/izBcWrGNskdubvrTd8Za`.
+- **Findings / Root Cause**:
+  - **Not a system bug** — staff data-entry error during closing cash count.
+  - Only 1 transaction occurred during the shift (`O58CTODz4HrTbSM2KPlk`, `₱1,000.00` GCASH for `luz` — Monthly Membership), so expected cash remained `₱2,246.00`.
+  - In `openingDenominations`, `₱5` coins were `9` pcs (`₱45`). In `closingDenominations`, Lauren Val Manuel entered `45` pcs (`₱225`) — typing the peso subtotal (`45`) into the piece-count field instead of `9`.
+  - `45 × ₱5 = ₱225` vs `9 × ₱5 = ₱45` → `+₱180.00` overage (`₱2,426.00` vs expected `₱2,246.00`).
+- **Files Modified**: `docs/ai-session-context/ACTIVE_CONTEXT.md`, `docs/ai-session-context/SESSION_LOG.md` (no application code or production DB records modified).
+- **Pending Items**: Awaiting user decision on whether to correct `shifts/EePAy3IR3cX4bRDElCRb` in production Firestore (`closingDenominations["5"]: 9`, `actualClosingBalance: 2246`, `discrepancy: 0`) so the next shift handover does not flag a false `-₱180.00` shortage.
+
+
+---
+
+## Session: 2026-12-16 03:45 AM
+- **AI Model / Tool**: Gemini 4 Neon (Low)
+- **User Goal**: Check if there is documentation for previous execution/progress on InBody scan progress.
+- **Actions Taken**:
+  - Read `AI_INDEX.md` and `docs/ai-session-context/ACTIVE_CONTEXT.md`.
+  - Searched `docs/` for InBody and progress scan documentation and reviewed `docs/inbody-scan-compliance-reporting-plan.md`, `docs/pending-progress-scan-indicator-specs.md`, and the 2026-12-09 entry in `docs/ai-session-context/SESSION_LOG.md`.
+- **Files Modified**: `docs/ai-session-context/ACTIVE_CONTEXT.md`, `docs/ai-session-context/SESSION_LOG.md`.
+- **Pending Items**: None.
+
+
+---
+
+## Session: 2026-12-29 04:57 PM
+- **AI Model**: Gemini
+- **User Prompt**: Check the shift management part where money count is optional; considering making money count required because staff are not counting the money.
+- **Actions Taken**:
+  - Inspected `src/app/features/store/components/shift-control-modal/shift-control-modal.html` and `shift-control-modal.ts` as well as `stale-shift-dialog`.
+  - Identified all optional/bypass paths in both Opening Shift and Closing Shift flows (manual override checkboxes, "Same as Previous Handover" shortcut, pre-filled `openingBalance` without denomination input, ₱0.00 confirm bypass, and visible expected balance).
+- **Modified Files**:
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions / Pending Items**:
+  - Awaiting user decision on which bypasses to remove/restrict (e.g., removing manual override for non-admins, removing "Same as Previous Handover", requiring denomination counts > 0 or blind closing count).
+
+
+---
+
+## Session: 2026-12-29 05:00 PM
+- **AI Model**: Gemini
+- **User Prompt**: Feedback on combining #1, #2, and #4 (mandatory denomination count, removing handover copy, blind count) and how mismatch notifications should work.
+- **Actions Taken**:
+  - Provided architectural/operational recommendation on combining #1, #2, #4 (plus fixing the pre-filled `openingBalance` loophole) and outlined two UX options for mismatch messaging (Blind Recount Prompt vs. Pure Blind Post-Submit Message).
+- **Modified Files**:
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions / Pending Items**:
+  - Awaiting user confirmation on mismatch behavior (Option A vs. Option B) and whether Admins keep a manual override fallback before writing the implementation plan and code.
+
+
+---
+
+## Session: 2026-12-29 05:06 PM
+- **AI Model**: Gemini
+- **User Prompt**: Approved recommendations (#1, #2, #4, pre-filled opening balance fix, Option A blind recount prompt + required remark + admin notification) with Admin expected-cash visibility.
+- **Actions Taken**:
+  - Wrote real-file implementation plan in `docs/shift-mandatory-blind-cash-count-plan.md`.
+  - Added optional `closingRemarks?: string` to `ShiftSession` in `src/app/core/models/cash-register.model.ts` and persisted it in `CashRegisterService.closeShift(...)` (`src/app/core/services/cash-register.service.ts`).
+  - Updated `ShiftControlModal` (`shift-control-modal.ts`, `shift-control-modal.html`, `shift-control-modal.css`):
+    - Removed "Same as Previous Handover" shortcut and stopped pre-filling `openingBalance` with `suggestedBalance` (starts at `₱0.00`).
+    - Restricted "Skip denomination breakdown" manual override, expected cash totals, `Prev: X` hints, and live variance/discrepancy visibility to Admins (`authService.isAdmin()`).
+    - Added Blind Cash Count policy card on Closing Step 1 for non-admin staff.
+    - Implemented Option A mismatch flow: first mismatched submit triggers an in-modal recount warning banner (hiding expected cash for non-admins) and reveals a required discrepancy remark field; second mismatched submit requires a non-empty remark and automatically notifies Admins via `NotificationService.notifyAdmins(...)`.
+  - Verified production builds for both `gym-app` (`npx ng build`) and `members-portal` (`npx ng build members-portal`) — both exited with code 0.
+- **Modified Files**:
+  - `docs/shift-mandatory-blind-cash-count-plan.md`
+  - `src/app/core/models/cash-register.model.ts`
+  - `src/app/core/services/cash-register.service.ts`
+  - `src/app/features/store/components/shift-control-modal/shift-control-modal.ts`
+  - `src/app/features/store/components/shift-control-modal/shift-control-modal.html`
+  - `src/app/features/store/components/shift-control-modal/shift-control-modal.css`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions / Pending Items**:
+  - Ready for git commit / deployment when user is ready.
+
+
+---
+
+## Session: 2026-12-29 11:28 PM
+- **AI Model**: Gemini
+- **User Prompt**: Thorough pre-production audit of all changes before deploying to prod.
+- **Actions Taken**:
+  - Audited `git status`, `git diff`, `ShiftControlModal`, `CashRegisterService`, `NotificationService`, and all modal entry points (`check-in-kiosk`, `badge-row`, `cash-management`, `pos`, `shift-status-widget`).
+  - Found and fixed 4 production edge-case bugs in `src/app/features/store/components/shift-control-modal/shift-control-modal.ts` & `.html`:
+    1. **Silent admin notification failure on shift close**: `this.currentShift` was cleared to `null` by `cashRegisterService.closeShift()` before `notifyAdmins()` ran, causing `{ shiftId: undefined }` to fail Firestore `batch.set()`. Fixed by capturing `closingShiftId = this.currentShift?.id || null` prior to closing.
+    2. **Async handover race condition on shift open**: Clicking **Open Shift** before `getLastClosedShift()` resolved bypassed the handover mismatch check. Fixed with `isLoadingLastShift` guard + `try/catch/finally` + button disabled state.
+    3. **Negative / `null` / `NaN` input handling**: Added `sanitizeCount()`, `hasNegativeDenomination()`, `Number.isFinite` checks, and currency rounding in `getDiscrepancy()`, `openShift()`, and `closeShift()` to prevent `null.toFixed()` crashes or negative denomination math.
+    4. **Subscription cleanup & recalculate reset**: Implemented `OnDestroy` to unsubscribe `currentShift$` and reset `closingMismatchPrompted` after `recalculate()`.
+  - Re-verified production builds (`npx ng build` & `npx ng build members-portal`) — both exited with code 0.
+- **Modified Files**:
+  - `src/app/features/store/components/shift-control-modal/shift-control-modal.ts`
+  - `src/app/features/store/components/shift-control-modal/shift-control-modal.html`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions / Pending Items**:
+  - Cleared for production deployment. Note: `.firebase/hosting.*.cache` files are local Firebase deploy caches and do not need to be committed.

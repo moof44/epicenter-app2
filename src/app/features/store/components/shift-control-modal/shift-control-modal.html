@@ -14,7 +14,7 @@
     </div>
     <div class="header-title-block">
       <h2>Start New Shift & Drawer Handover</h2>
-      <p class="subtitle">Count drawer cash by denomination or confirm the previous shift handover float.</p>
+      <p class="subtitle">Physically count all bills and coins in the cash drawer by denomination.</p>
     </div>
   </div>
 
@@ -33,33 +33,20 @@
       </button>
     </div>
 
-    <!-- 🔍 Previous Shift Handover Reference Banner -->
+    <!-- 🔍 Previous Shift Handover Reference Banner (Admin sees expected amount; Staff sees handover info only) -->
     <div class="handover-info-banner" *ngIf="lastClosedShift">
       <div class="handover-banner-left">
         <mat-icon class="banner-icon">history</mat-icon>
         <div class="handover-text">
           <span>Previous shift closed by <strong>{{ lastClosedShift.closedBy || lastClosedShift.openedBy || 'Staff' }}</strong></span>
-          <span class="handover-amount">Ending Float: <strong>₱{{ (lastClosedShift.actualClosingBalance !== null ? lastClosedShift.actualClosingBalance : lastClosedShift.expectedClosingBalance) | number:'1.2-2' }}</strong></span>
+          <span class="handover-amount" *ngIf="isAdmin()">Ending Float (Expected): <strong>₱{{ (lastClosedShift.actualClosingBalance !== null ? lastClosedShift.actualClosingBalance : lastClosedShift.expectedClosingBalance) | number:'1.2-2' }}</strong></span>
+          <span class="handover-blind-hint" *ngIf="!isAdmin()">Blind Count Mode: Count every bill and coin in the drawer to verify handover.</span>
         </div>
       </div>
-
-      <!-- ⚡ Quick Confirm Shortcut Button -->
-      <button mat-flat-button color="accent" type="button" class="same-as-prev-btn" (click)="copyPreviousHandover()" matTooltip="Auto-fill with exact bills and coins counted by previous shift">
-        <mat-icon>content_copy</mat-icon> Same as Previous Handover
-      </button>
     </div>
 
-    <!-- ⚠️ Cashier Liability Warning Card -->
-    <div class="liability-warning-box" *ngIf="isLiabilityConfirmed">
-      <mat-icon>gavel</mat-icon>
-      <div class="liability-content">
-        <strong>Cashier Liability Confirmation</strong>
-        <p>You confirmed that the drawer cash matches the previous shift ending balance of <strong>₱{{ suggestedBalance | number:'1.2-2' }}</strong>. You are held responsible if discrepancies are discovered during audit.</p>
-      </div>
-    </div>
-
-    <!-- 📊 Real-Time Handover Status Badge -->
-    <div class="handover-audit-status-bar" *ngIf="handoverAudit">
+    <!-- 📊 Real-Time Handover Status Badge (Admin Only) -->
+    <div class="handover-audit-status-bar" *ngIf="isAdmin() && handoverAudit">
       <div class="status-pill" [ngClass]="{
         'perfect-match': handoverAudit.status === 'PERFECT_MATCH',
         'denom-realloc': handoverAudit.status === 'DENOM_REALLOCATION',
@@ -77,19 +64,36 @@
       </div>
     </div>
 
-    <!-- 🔀 Mode Switch Header: Denomination Breakdown vs Direct Amount -->
+    <!-- ⚠️ Blind Recount Warning Banner (Shown on 1st Mismatch Submit) -->
+    <div class="recount-warning-banner" *ngIf="openingMismatchPrompted">
+      <mat-icon>error_outline</mat-icon>
+      <div class="recount-warning-content">
+        <strong class="recount-warning-title">Cash Count Mismatch — Please Recount</strong>
+        <p class="recount-warning-text" *ngIf="!isAdmin()">
+          Your counted cash does not match the previous shift handover. Please recount all bills and coins carefully. If your recount is still the same, enter a brief explanation below to proceed (management will be notified).
+        </p>
+        <p class="recount-warning-text" *ngIf="isAdmin()">
+          Counted cash (₱{{ openingBalance | number:'1.2-2' }}) does not match expected handover (₱{{ suggestedBalance | number:'1.2-2' }}). Please recount or enter a brief explanation below to proceed.
+        </p>
+      </div>
+    </div>
+
+    <!-- 🔀 Mode Switch Header: Admin-only Manual Override + Clear All -->
     <div class="mode-switch-row">
-      <mat-checkbox [(ngModel)]="isOpeningManualOverride" (change)="toggleOpeningManualOverride()" color="warn" class="override-checkbox">
-        <span class="checkbox-label">Enter total opening cash directly (Skip denomination breakdown)</span>
+      <mat-checkbox *ngIf="isAdmin()" [(ngModel)]="isOpeningManualOverride" (change)="toggleOpeningManualOverride()" color="warn" class="override-checkbox">
+        <span class="checkbox-label">Admin Override: Enter total opening cash directly</span>
       </mat-checkbox>
+      <span *ngIf="!isAdmin()" class="mandatory-count-badge">
+        <mat-icon>verified_user</mat-icon> Denomination Count Required
+      </span>
 
       <button *ngIf="!isOpeningManualOverride" mat-button color="primary" class="clear-btn" type="button" (click)="clearOpeningDenominations()">
         <mat-icon>restart_alt</mat-icon> Clear All
       </button>
     </div>
 
-    <!-- ⚠️ Warning when Skipping Breakdown -->
-    <div class="override-alert" *ngIf="isOpeningManualOverride">
+    <!-- ⚠️ Warning when Skipping Breakdown (Admin Only) -->
+    <div class="override-alert" *ngIf="isAdmin() && isOpeningManualOverride">
       <mat-icon>report_problem</mat-icon>
       <span>Skipping denomination breakdown will be recorded in the shift audit log and notified to administrators.</span>
     </div>
@@ -106,13 +110,13 @@
           </div>
 
           <div class="denom-rows">
-            <div class="denom-row" *ngFor="let item of openingBillDenominations" [class.diff-row]="getOpeningDiff(item) !== 0">
+            <div class="denom-row" *ngFor="let item of openingBillDenominations" [class.diff-row]="isAdmin() && getOpeningDiff(item) !== 0">
               <span class="denom-label">{{ item.label }}</span>
-              <span class="denom-prev-tag" matTooltip="Previous shift closing count">Prev: {{ getPrevCount(item.denomination) }}</span>
+              <span class="denom-prev-tag" *ngIf="isAdmin()" matTooltip="Previous shift closing count">Prev: {{ getPrevCount(item.denomination) }}</span>
               <span class="denom-x">×</span>
               <input type="number" class="denom-field" [(ngModel)]="item.count" min="0" step="1" (input)="onOpeningDenominationChange()" placeholder="0">
               <span class="denom-total">₱{{ ((item.count || 0) * item.denomination) | number:'1.2-2' }}</span>
-              <span class="diff-badge" *ngIf="getOpeningDiff(item) !== 0" [class.plus]="getOpeningDiff(item) > 0" [class.minus]="getOpeningDiff(item) < 0">
+              <span class="diff-badge" *ngIf="isAdmin() && getOpeningDiff(item) !== 0" [class.plus]="getOpeningDiff(item) > 0" [class.minus]="getOpeningDiff(item) < 0">
                 {{ getOpeningDiff(item) > 0 ? '+' : '' }}{{ getOpeningDiff(item) }}
               </span>
             </div>
@@ -127,13 +131,13 @@
           </div>
 
           <div class="denom-rows">
-            <div class="denom-row" *ngFor="let item of openingCoinDenominations" [class.diff-row]="getOpeningDiff(item) !== 0">
+            <div class="denom-row" *ngFor="let item of openingCoinDenominations" [class.diff-row]="isAdmin() && getOpeningDiff(item) !== 0">
               <span class="denom-label">{{ item.label }}</span>
-              <span class="denom-prev-tag" matTooltip="Previous shift closing count">Prev: {{ getPrevCount(item.denomination) }}</span>
+              <span class="denom-prev-tag" *ngIf="isAdmin()" matTooltip="Previous shift closing count">Prev: {{ getPrevCount(item.denomination) }}</span>
               <span class="denom-x">×</span>
               <input type="number" class="denom-field" [(ngModel)]="item.count" min="0" step="1" (input)="onOpeningDenominationChange()" placeholder="0">
               <span class="denom-total">₱{{ ((item.count || 0) * item.denomination) | number:'1.2-2' }}</span>
-              <span class="diff-badge" *ngIf="getOpeningDiff(item) !== 0" [class.plus]="getOpeningDiff(item) > 0" [class.minus]="getOpeningDiff(item) < 0">
+              <span class="diff-badge" *ngIf="isAdmin() && getOpeningDiff(item) !== 0" [class.plus]="getOpeningDiff(item) > 0" [class.minus]="getOpeningDiff(item) < 0">
                 {{ getOpeningDiff(item) > 0 ? '+' : '' }}{{ getOpeningDiff(item) }}
               </span>
             </div>
@@ -143,23 +147,23 @@
       </div>
     </div>
 
-    <!-- ⚡ Manual Override Single Field -->
-    <div class="manual-override-container" *ngIf="isOpeningManualOverride">
+    <!-- ⚡ Manual Override Single Field (Admin Only) -->
+    <div class="manual-override-container" *ngIf="isAdmin() && isOpeningManualOverride">
       <mat-form-field appearance="outline" class="full-width amount-input-field">
         <mat-label>Total Opening Starting Cash</mat-label>
         <span matTextPrefix>₱&nbsp;</span>
-        <input matInput type="number" [(ngModel)]="openingBalance" (input)="recalculateHandoverAudit()" min="0" step="0.01">
+        <input matInput type="number" [(ngModel)]="openingBalance" (input)="onOpeningManualInput()" min="0" step="0.01">
         <mat-hint *ngIf="suggestedBalance > 0">
           Suggested from previous shift: ₱{{ suggestedBalance | number:'1.2-2' }}
         </mat-hint>
       </mat-form-field>
     </div>
 
-    <!-- 📝 Handover Remarks / Note (Visible for notes or discrepancies) -->
-    <div class="handover-remarks-block" *ngIf="handoverAudit?.status === 'DENOM_REALLOCATION' || handoverAudit?.status === 'CASH_MISMATCH' || openingRemarks">
+    <!-- 📝 Handover Remarks / Required Discrepancy Reason -->
+    <div class="handover-remarks-block" [class.required-remarks-block]="openingMismatchPrompted" *ngIf="openingMismatchPrompted || (isAdmin() && (handoverAudit?.status === 'DENOM_REALLOCATION' || handoverAudit?.status === 'CASH_MISMATCH')) || openingRemarks">
       <mat-form-field appearance="outline" class="full-width">
-        <mat-label>Handover Note / Discrepancy Reason (Optional)</mat-label>
-        <input matInput [(ngModel)]="openingRemarks" placeholder="e.g. Broke ₱1k into two ₱500s from change pouch, or note drawer condition">
+        <mat-label>{{ openingMismatchPrompted ? 'Discrepancy Explanation (Required)' : 'Handover Note / Discrepancy Reason (Optional)' }}</mat-label>
+        <input matInput [(ngModel)]="openingRemarks" [required]="openingMismatchPrompted" placeholder="e.g. Recounted twice; physical drawer cash is accurate / missing bills noted">
         <mat-icon matSuffix>edit_note</mat-icon>
       </mat-form-field>
     </div>
@@ -179,9 +183,9 @@
 
   <div class="dialog-actions-bar">
     <button mat-button class="cancel-action-btn" (click)="cancel()">Cancel</button>
-    <button mat-raised-button color="primary" class="primary-action-btn" (click)="openShift()" [disabled]="isLoading">
-      <mat-icon>play_arrow</mat-icon>
-      {{ isLoading ? 'Opening Shift...' : 'Open Shift' }}
+    <button mat-raised-button [color]="openingMismatchPrompted ? 'warn' : 'primary'" class="primary-action-btn" (click)="openShift()" [disabled]="isLoading || isLoadingLastShift">
+      <mat-icon>{{ openingMismatchPrompted ? 'warning' : 'play_arrow' }}</mat-icon>
+      {{ isLoadingLastShift ? 'Loading Handover...' : (isLoading ? 'Opening Shift...' : (openingMismatchPrompted ? 'Confirm & Open with Discrepancy' : 'Open Shift')) }}
     </button>
   </div>
 </div>
@@ -211,8 +215,8 @@
         </button>
       </div>
       <div class="header-title-block">
-        <h2>Shift Financial Summary</h2>
-        <p class="subtitle">Review sales, expenses, and expected drawer balance before counting cash.</p>
+        <h2>{{ isAdmin() ? 'Shift Financial Summary' : 'Close Shift — Blind Cash Count' }}</h2>
+        <p class="subtitle">{{ isAdmin() ? 'Review sales, expenses, and expected drawer balance before counting cash.' : 'Verify your active shift details, then proceed to count all physical cash in the drawer.' }}</p>
       </div>
     </div>
 
@@ -232,8 +236,21 @@
         </div>
       </div>
 
-      <!-- 💰 Financial Breakdown Grid -->
-      <div class="financial-summary-grid">
+      <!-- 🔒 Blind Cash Count Policy Notice (Non-Admin Staff) -->
+      <div class="blind-count-notice-card" *ngIf="!isAdmin()">
+        <div class="blind-notice-icon">
+          <mat-icon>visibility_off</mat-icon>
+        </div>
+        <div class="blind-notice-content">
+          <strong class="blind-notice-title">Blind Cash Count Enabled</strong>
+          <p class="blind-notice-text">
+            Expected drawer cash totals are hidden during shift closing. Proceed to the next step and enter the exact count of every bill and coin currently in the register drawer.
+          </p>
+        </div>
+      </div>
+
+      <!-- 💰 Financial Breakdown Grid (Admin Only) -->
+      <div class="financial-summary-grid" *ngIf="isAdmin()">
         <div class="fin-card">
           <div class="fin-icon starting"><mat-icon>lock_open</mat-icon></div>
           <div class="fin-data">
@@ -283,8 +300,8 @@
         </div>
       </div>
 
-      <!-- 🎯 Big Expected Cash Callout -->
-      <div class="expected-balance-callout">
+      <!-- 🎯 Big Expected Cash Callout (Admin Only) -->
+      <div class="expected-balance-callout" *ngIf="isAdmin()">
         <div class="callout-left">
           <mat-icon>account_balance_wallet</mat-icon>
           <div>
@@ -300,7 +317,7 @@
 
     <div class="dialog-actions-bar">
       <button mat-button class="cancel-action-btn" (click)="cancel()">Cancel</button>
-      <button mat-button color="warn" type="button" (click)="recalculate()" [disabled]="isLoading" matTooltip="Force re-sync against all recorded transactions">
+      <button *ngIf="isAdmin()" mat-button color="warn" type="button" (click)="recalculate()" [disabled]="isLoading" matTooltip="Force re-sync against all recorded transactions">
         <mat-icon>sync</mat-icon> Re-sync Totals
       </button>
       <button mat-raised-button color="primary" class="primary-action-btn" (click)="goToCashCount()">
@@ -331,13 +348,13 @@
       </div>
       <div class="header-title-block">
         <h2>Physical Cash Count Audit</h2>
-        <p class="subtitle">Count all drawer cash by denomination or enter the total amount directly.</p>
+        <p class="subtitle">{{ isAdmin() ? 'Count all drawer cash by denomination or use admin override.' : 'Count all bills and coins in the cash drawer by denomination.' }}</p>
       </div>
     </div>
 
     <div class="dialog-body scrollable-body">
-      <!-- 🎯 Compact Expected Balance Header -->
-      <div class="expected-mini-bar">
+      <!-- 🎯 Compact Expected Balance Header (Admin Only) -->
+      <div class="expected-mini-bar" *ngIf="isAdmin()">
         <div class="mini-left">
           <mat-icon>account_balance_wallet</mat-icon>
           <span>Expected Cash: <strong>₱{{ shiftSummary.expectedClosingBalance | number:'1.2-2' }}</strong></span>
@@ -353,19 +370,36 @@
         </div>
       </div>
 
-      <!-- 🔀 Mode Switch: Denomination Breakdown vs Direct Input -->
+      <!-- ⚠️ Blind Recount Warning Banner (Shown on 1st Mismatch Submit) -->
+      <div class="recount-warning-banner" *ngIf="closingMismatchPrompted">
+        <mat-icon>error_outline</mat-icon>
+        <div class="recount-warning-content">
+          <strong class="recount-warning-title">Cash Count Mismatch — Please Recount</strong>
+          <p class="recount-warning-text" *ngIf="!isAdmin()">
+            Your counted cash does not match the expected drawer balance. Please recount all bills and coins carefully. If your recount is still the same, enter a brief explanation below to close the shift (management will be notified).
+          </p>
+          <p class="recount-warning-text" *ngIf="isAdmin()">
+            Counted cash (₱{{ actualClosingBalance | number:'1.2-2' }}) does not match expected balance (₱{{ shiftSummary.expectedClosingBalance | number:'1.2-2' }}). Please recount or enter a brief explanation below to proceed.
+          </p>
+        </div>
+      </div>
+
+      <!-- 🔀 Mode Switch: Admin-only Manual Override + Clear All -->
       <div class="mode-switch-row">
-        <mat-checkbox [(ngModel)]="isManualOverride" (change)="toggleManualOverride()" color="warn" class="override-checkbox">
-          <span class="checkbox-label">Enter total amount directly (Skip denomination breakdown)</span>
+        <mat-checkbox *ngIf="isAdmin()" [(ngModel)]="isManualOverride" (change)="toggleManualOverride()" color="warn" class="override-checkbox">
+          <span class="checkbox-label">Admin Override: Enter total amount directly</span>
         </mat-checkbox>
+        <span *ngIf="!isAdmin()" class="mandatory-count-badge">
+          <mat-icon>verified_user</mat-icon> Denomination Count Required
+        </span>
 
         <button *ngIf="!isManualOverride" mat-button color="primary" class="clear-btn" type="button" (click)="clearDenominations()">
           <mat-icon>restart_alt</mat-icon> Clear All
         </button>
       </div>
 
-      <!-- ⚠️ Warning when Skipping Breakdown -->
-      <div class="override-alert" *ngIf="isManualOverride">
+      <!-- ⚠️ Warning when Skipping Breakdown (Admin Only) -->
+      <div class="override-alert" *ngIf="isAdmin() && isManualOverride">
         <mat-icon>report_problem</mat-icon>
         <span>Skipping denomination breakdown will be recorded in the shift audit log and notified to administrators.</span>
       </div>
@@ -411,13 +445,22 @@
         </div>
       </div>
 
-      <!-- ⚡ Manual Override Single Field -->
-      <div class="manual-override-container" *ngIf="isManualOverride">
+      <!-- ⚡ Manual Override Single Field (Admin Only) -->
+      <div class="manual-override-container" *ngIf="isAdmin() && isManualOverride">
         <mat-form-field appearance="outline" class="full-width amount-input-field">
           <mat-label>Actual Drawer Cash Count</mat-label>
           <span matTextPrefix>₱&nbsp;</span>
-          <input matInput type="number" [(ngModel)]="actualClosingBalance" min="0" step="0.01">
+          <input matInput type="number" [(ngModel)]="actualClosingBalance" (input)="onClosingManualInput()" min="0" step="0.01">
           <mat-hint>Enter total physically counted cash</mat-hint>
+        </mat-form-field>
+      </div>
+
+      <!-- 📝 Required Discrepancy Remarks (Shown after 1st Mismatch) -->
+      <div class="handover-remarks-block required-remarks-block" *ngIf="closingMismatchPrompted || closingRemarks">
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>{{ closingMismatchPrompted ? 'Discrepancy Explanation (Required)' : 'Closing Remarks (Optional)' }}</mat-label>
+          <input matInput [(ngModel)]="closingRemarks" [required]="closingMismatchPrompted" placeholder="e.g. Recounted twice; physical drawer cash is accurate / explain shortage or overage">
+          <mat-icon matSuffix>edit_note</mat-icon>
         </mat-form-field>
       </div>
 
@@ -431,7 +474,7 @@
           <span class="stat-lbl">Actual Counted Total</span>
           <strong class="stat-val primary-val">₱{{ actualClosingBalance | number:'1.2-2' }}</strong>
         </div>
-        <div class="summary-stat" [ngClass]="{
+        <div class="summary-stat" *ngIf="isAdmin()" [ngClass]="{
           'status-balanced': getDiscrepancy() === 0,
           'status-overage': getDiscrepancy() > 0,
           'status-shortage': getDiscrepancy() < 0
@@ -449,8 +492,8 @@
         <mat-icon>arrow_back</mat-icon> Back
       </button>
       <button mat-raised-button color="warn" class="primary-action-btn close-btn" (click)="closeShift()" [disabled]="isLoading">
-        <mat-icon>lock</mat-icon>
-        {{ isLoading ? 'Finalizing Close...' : 'Confirm & Close Shift' }}
+        <mat-icon>{{ closingMismatchPrompted ? 'warning' : 'lock' }}</mat-icon>
+        {{ isLoading ? 'Finalizing Close...' : (closingMismatchPrompted ? 'Confirm & Close with Discrepancy' : 'Confirm & Close Shift') }}
       </button>
     </div>
   </ng-container>

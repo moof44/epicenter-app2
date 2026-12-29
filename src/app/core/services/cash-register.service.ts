@@ -344,7 +344,8 @@ export class CashRegisterService {
     actualClosingBalance: number,
     closedBy: string,
     isManualOverride = false,
-    denominations: DenominationBreakdown | null = null
+    denominations: DenominationBreakdown | null = null,
+    closingRemarks = ''
   ): Promise<void> {
     const shift = this.currentShift.getValue();
     if (!shift?.id || shift.status !== 'OPEN') {
@@ -403,6 +404,7 @@ export class CashRegisterService {
       totalFloatOut: floatOut,
       isManualClosingCountOverride: isManualOverride,
       closingDenominations: denominations,
+      closingRemarks: closingRemarks || '',
       endTime: new Date(),
       closedBy
     };

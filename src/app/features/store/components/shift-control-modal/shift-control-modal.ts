@@ -1,4 +1,5 @@
-import { Component, inject, OnInit } from '@angular/core';
+import { Component, inject, OnInit, OnDestroy } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -34,26 +35,28 @@ export interface DenominationItem {
   templateUrl: './shift-control-modal.html',
   styleUrl: './shift-control-modal.css'
 })
-export class ShiftControlModal implements OnInit {
+export class ShiftControlModal implements OnInit, OnDestroy {
   private cashRegisterService = inject(CashRegisterService);
   private notificationService = inject(NotificationService);
   private dialogRef = inject(MatDialogRef<ShiftControlModal>);
   private snackBar = inject(MatSnackBar);
   readonly authService = inject(AuthService);
   currentUser = this.authService.userProfile;
+  isAdmin = this.authService.isAdmin;
 
+  private shiftSub: Subscription | null = null;
   currentShift: ShiftSession | null = null;
   lastClosedShift: ShiftSession | null = null;
   isShiftOpen = false;
   isLoading = false;
+  isLoadingLastShift = true;
 
   // Opening form
   openingBalance = 0;
   suggestedBalance = 0;
   openingRemarks = '';
   isOpeningManualOverride = false;
-  isLiabilityConfirmed = false;
-  isSameAsPreviousActive = false;
+  openingMismatchPrompted = false;
   handoverAudit: HandoverDenominationAudit | null = null;
 
   openingBillDenominations: DenominationItem[] = [
@@ -75,6 +78,8 @@ export class ShiftControlModal implements OnInit {
   // Closing form & Multi-step wizard
   closingStep: 'SUMMARY' | 'COUNT' = 'SUMMARY';
   actualClosingBalance = 0;
+  closingRemarks = '';
+  closingMismatchPrompted = false;
   shiftSummary: ShiftSummary | null = null;
   isManualOverride = false;
 
@@ -95,15 +100,15 @@ export class ShiftControlModal implements OnInit {
   ];
 
   ngOnInit(): void {
-    this.cashRegisterService.currentShift$.subscribe(shift => {
+    this.shiftSub = this.cashRegisterService.currentShift$.subscribe(shift => {
       this.currentShift = shift;
       this.isShiftOpen = shift?.status === 'OPEN';
 
       if (this.isShiftOpen && shift) {
         this.shiftSummary = this.cashRegisterService.getShiftSummary();
 
-        // If manual override is enabled and count is 0, default to expected
-        if (this.isManualOverride && this.actualClosingBalance === 0 && shift.expectedClosingBalance > 0) {
+        // Admin-only: if manual override is enabled and count is 0, default to expected
+        if (this.isAdmin() && this.isManualOverride && this.actualClosingBalance === 0 && shift.expectedClosingBalance > 0) {
           this.actualClosingBalance = shift.expectedClosingBalance;
         }
       }
@@ -112,18 +117,29 @@ export class ShiftControlModal implements OnInit {
     this.loadSuggestedBalance();
   }
 
-  private async loadSuggestedBalance(): Promise<void> {
-    const lastShift = await this.cashRegisterService.getLastClosedShift();
-    this.lastClosedShift = lastShift;
-    if (lastShift?.actualClosingBalance !== null && lastShift?.actualClosingBalance !== undefined) {
-      this.suggestedBalance = lastShift.actualClosingBalance;
-      this.openingBalance = this.suggestedBalance;
-    } else if (lastShift?.expectedClosingBalance) {
-      this.suggestedBalance = lastShift.expectedClosingBalance;
-      this.openingBalance = this.suggestedBalance;
-    }
+  ngOnDestroy(): void {
+    this.shiftSub?.unsubscribe();
+    this.shiftSub = null;
+  }
 
-    this.recalculateHandoverAudit();
+  private async loadSuggestedBalance(): Promise<void> {
+    this.isLoadingLastShift = true;
+    try {
+      const lastShift = await this.cashRegisterService.getLastClosedShift();
+      this.lastClosedShift = lastShift;
+      if (lastShift?.actualClosingBalance !== null && lastShift?.actualClosingBalance !== undefined) {
+        this.suggestedBalance = lastShift.actualClosingBalance;
+      } else if (lastShift?.expectedClosingBalance) {
+        this.suggestedBalance = lastShift.expectedClosingBalance;
+      }
+    } catch (err) {
+      console.warn('Failed to load previous closed shift for handover reference:', err);
+    } finally {
+      // Never pre-fill openingBalance — force physical denomination count starting from ₱0.00
+      this.openingBalance = 0;
+      this.recalculateHandoverAudit();
+      this.isLoadingLastShift = false;
+    }
   }
 
   switchUser(): void {
@@ -141,40 +157,46 @@ export class ShiftControlModal implements OnInit {
 
   // ════════════════ OPENING COUNT & HANDOVER LOGIC ════════════════
 
-  copyPreviousHandover(): void {
-    if (!this.lastClosedShift) return;
+  private sanitizeCount(val: any): number {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.floor(num);
+  }
 
-    const prevClosingDenoms = this.lastClosedShift.closingDenominations || {};
-    
-    for (const b of this.openingBillDenominations) {
-      b.count = Number(prevClosingDenoms[String(b.denomination)] || 0);
-    }
-    for (const c of this.openingCoinDenominations) {
-      c.count = Number(prevClosingDenoms[String(c.denomination)] || 0);
-    }
+  private hasNegativeDenomination(items: DenominationItem[]): boolean {
+    return items.some(item => Number(item.count) < 0);
+  }
 
-    this.openingBalance = this.getCalculatedOpeningTotal();
-    this.isSameAsPreviousActive = true;
-    this.isLiabilityConfirmed = true;
-    this.recalculateHandoverAudit();
-    this.snackBar.open('Copied exact handover count from previous shift.', 'Close', { duration: 2500 });
+  hasOpeningCashMismatch(): boolean {
+    if (!this.lastClosedShift) return false;
+    const actual = Number(this.openingBalance) || 0;
+    return Math.abs(actual - this.suggestedBalance) > 0.009;
   }
 
   onOpeningDenominationChange(): void {
-    this.isSameAsPreviousActive = false;
     if (!this.isOpeningManualOverride) {
       this.openingBalance = this.getCalculatedOpeningTotal();
     }
     this.recalculateHandoverAudit();
+    if (this.openingMismatchPrompted && !this.hasOpeningCashMismatch()) {
+      this.openingMismatchPrompted = false;
+    }
+  }
+
+  onOpeningManualInput(): void {
+    this.recalculateHandoverAudit();
+    if (this.openingMismatchPrompted && !this.hasOpeningCashMismatch()) {
+      this.openingMismatchPrompted = false;
+    }
   }
 
   getCalculatedOpeningTotal(): number {
     let total = 0;
     for (const b of this.openingBillDenominations) {
-      total += (b.count || 0) * b.denomination;
+      total += this.sanitizeCount(b.count) * b.denomination;
     }
     for (const c of this.openingCoinDenominations) {
-      total += (c.count || 0) * c.denomination;
+      total += this.sanitizeCount(c.count) * c.denomination;
     }
     return Math.round(total * 100) / 100;
   }
@@ -182,10 +204,10 @@ export class ShiftControlModal implements OnInit {
   getOpeningPieces(): number {
     let total = 0;
     for (const b of this.openingBillDenominations) {
-      total += (b.count || 0);
+      total += this.sanitizeCount(b.count);
     }
     for (const c of this.openingCoinDenominations) {
-      total += (c.count || 0);
+      total += this.sanitizeCount(c.count);
     }
     return total;
   }
@@ -200,10 +222,10 @@ export class ShiftControlModal implements OnInit {
   clearOpeningDenominations(): void {
     this.openingBillDenominations.forEach(b => b.count = 0);
     this.openingCoinDenominations.forEach(c => c.count = 0);
-    this.isSameAsPreviousActive = false;
     if (!this.isOpeningManualOverride) {
       this.openingBalance = 0;
     }
+    this.openingMismatchPrompted = false;
     this.recalculateHandoverAudit();
   }
 
@@ -225,10 +247,12 @@ export class ShiftControlModal implements OnInit {
     const openBreakdown: DenominationBreakdown = {};
     if (!this.isOpeningManualOverride) {
       for (const b of this.openingBillDenominations) {
-        if (b.count > 0) openBreakdown[String(b.denomination)] = b.count;
+        const cnt = this.sanitizeCount(b.count);
+        if (cnt > 0) openBreakdown[String(b.denomination)] = cnt;
       }
       for (const c of this.openingCoinDenominations) {
-        if (c.count > 0) openBreakdown[String(c.denomination)] = c.count;
+        const cnt = this.sanitizeCount(c.count);
+        if (cnt > 0) openBreakdown[String(c.denomination)] = cnt;
       }
     }
 
@@ -236,24 +260,50 @@ export class ShiftControlModal implements OnInit {
       this.lastClosedShift?.closingDenominations,
       openBreakdown,
       prevClosingCash,
-      this.openingBalance,
+      Number(this.openingBalance) || 0,
       this.lastClosedShift?.id,
       this.lastClosedShift?.closedBy || this.lastClosedShift?.openedBy,
-      this.openingRemarks
+      this.openingRemarks.trim()
     );
   }
 
   async openShift(): Promise<void> {
-    if (this.openingBalance < 0) {
-      this.snackBar.open('Opening balance cannot be negative', 'Close', { duration: 3000 });
+    if (this.isLoading || this.isLoadingLastShift) return;
+
+    if (!this.isAdmin()) {
+      this.isOpeningManualOverride = false;
+    }
+
+    if (!this.isOpeningManualOverride && (this.hasNegativeDenomination(this.openingBillDenominations) || this.hasNegativeDenomination(this.openingCoinDenominations))) {
+      this.snackBar.open('Denomination counts cannot be negative', 'Close', { duration: 3000 });
       return;
     }
 
+    if (this.openingBalance === null || this.openingBalance === undefined || !Number.isFinite(Number(this.openingBalance)) || Number(this.openingBalance) < 0) {
+      this.snackBar.open('Please enter a valid non-negative opening balance', 'Close', { duration: 3000 });
+      return;
+    }
+
+    const safeOpeningBalance = Math.round(Number(this.openingBalance) * 100) / 100;
+    this.openingBalance = safeOpeningBalance;
+
     this.recalculateHandoverAudit();
 
-    // If there is a cash mismatch and no remarks, suggest a note
-    if (this.handoverAudit && this.handoverAudit.status === 'CASH_MISMATCH' && !this.openingRemarks.trim()) {
-      if (!confirm('There is a cash difference of ₱' + Math.abs(this.handoverAudit.cashVariance).toFixed(2) + ' vs previous shift close without remarks. Do you still want to proceed?')) {
+    const isMismatch = this.hasOpeningCashMismatch();
+
+    // Option A: Blind Recount Prompt on first mismatch, then require remarks on second submit
+    if (isMismatch) {
+      if (!this.openingMismatchPrompted) {
+        this.openingMismatchPrompted = true;
+        const msg = this.isAdmin()
+          ? 'Handover cash variance detected. Please recount or enter remarks to proceed.'
+          : 'Cash count does not match the previous shift handover. Please recount your bills and coins.';
+        this.snackBar.open(msg, 'Close', { duration: 5000 });
+        return;
+      }
+
+      if (!this.openingRemarks.trim()) {
+        this.snackBar.open('Please enter a brief reason/remark for the cash mismatch before proceeding.', 'Close', { duration: 4000 });
         return;
       }
     }
@@ -267,23 +317,40 @@ export class ShiftControlModal implements OnInit {
       if (!this.isOpeningManualOverride) {
         denominations = {};
         for (const b of this.openingBillDenominations) {
-          if (b.count > 0) denominations[String(b.denomination)] = b.count;
+          const cnt = this.sanitizeCount(b.count);
+          if (cnt > 0) denominations[String(b.denomination)] = cnt;
         }
         for (const c of this.openingCoinDenominations) {
-          if (c.count > 0) denominations[String(c.denomination)] = c.count;
+          const cnt = this.sanitizeCount(c.count);
+          if (cnt > 0) denominations[String(c.denomination)] = cnt;
         }
       }
 
-      await this.cashRegisterService.openShift(
-        this.openingBalance,
+      const trimmedRemarks = this.openingRemarks.trim();
+      const shiftId = await this.cashRegisterService.openShift(
+        safeOpeningBalance,
         userName,
         this.isOpeningManualOverride,
         denominations,
-        this.openingRemarks,
+        trimmedRemarks,
         this.handoverAudit
       );
 
-      this.snackBar.open('Shift opened successfully', 'Close', { duration: 3000 });
+      if (isMismatch && this.handoverAudit) {
+        const variance = this.handoverAudit.cashVariance;
+        const varianceLabel = `${variance > 0 ? '+' : ''}₱${variance.toFixed(2)}`;
+        await this.notificationService.notifyAdmins(
+          '⚠️ Shift Opened with Cash Handover Discrepancy',
+          `${userName} opened shift with ₱${safeOpeningBalance.toFixed(2)} (Expected: ₱${this.suggestedBalance.toFixed(2)}, Variance: ${varianceLabel}). Remark: "${trimmedRemarks}"`,
+          '/store/reports',
+          { shiftId: shiftId || null, staffName: userName, expected: this.suggestedBalance, actual: safeOpeningBalance, variance, remarks: trimmedRemarks }
+        );
+      }
+
+      const successMsg = isMismatch
+        ? 'Shift opened with a recorded cash discrepancy. Management has been notified.'
+        : 'Shift opened successfully';
+      this.snackBar.open(successMsg, 'Close', { duration: 4000 });
       this.dialogRef.close(true);
     } catch (err: any) {
       this.snackBar.open(err.message || 'Failed to open shift', 'Close', { duration: 3000 });
@@ -294,19 +361,33 @@ export class ShiftControlModal implements OnInit {
 
   // ════════════════ CLOSING COUNT LOGIC ════════════════
 
+  hasClosingCashMismatch(): boolean {
+    if (!this.shiftSummary) return false;
+    return Math.abs(this.getDiscrepancy()) > 0.009;
+  }
+
   onDenominationChange(): void {
     if (!this.isManualOverride) {
       this.actualClosingBalance = this.getCalculatedDenominationTotal();
+    }
+    if (this.closingMismatchPrompted && !this.hasClosingCashMismatch()) {
+      this.closingMismatchPrompted = false;
+    }
+  }
+
+  onClosingManualInput(): void {
+    if (this.closingMismatchPrompted && !this.hasClosingCashMismatch()) {
+      this.closingMismatchPrompted = false;
     }
   }
 
   getCalculatedDenominationTotal(): number {
     let total = 0;
     for (const b of this.billDenominations) {
-      total += (b.count || 0) * b.denomination;
+      total += this.sanitizeCount(b.count) * b.denomination;
     }
     for (const c of this.coinDenominations) {
-      total += (c.count || 0) * c.denomination;
+      total += this.sanitizeCount(c.count) * c.denomination;
     }
     return Math.round(total * 100) / 100;
   }
@@ -314,10 +395,10 @@ export class ShiftControlModal implements OnInit {
   getTotalPieces(): number {
     let total = 0;
     for (const b of this.billDenominations) {
-      total += (b.count || 0);
+      total += this.sanitizeCount(b.count);
     }
     for (const c of this.coinDenominations) {
-      total += (c.count || 0);
+      total += this.sanitizeCount(c.count);
     }
     return total;
   }
@@ -334,41 +415,52 @@ export class ShiftControlModal implements OnInit {
     if (!this.isManualOverride) {
       this.actualClosingBalance = 0;
     }
+    this.closingMismatchPrompted = false;
   }
 
   async closeShift(): Promise<void> {
-    if (this.actualClosingBalance < 0) {
-      this.snackBar.open('Closing balance cannot be negative', 'Close', { duration: 3000 });
+    if (this.isLoading) return;
+
+    if (!this.isAdmin()) {
+      this.isManualOverride = false;
+    }
+
+    if (!this.isManualOverride && (this.hasNegativeDenomination(this.billDenominations) || this.hasNegativeDenomination(this.coinDenominations))) {
+      this.snackBar.open('Denomination counts cannot be negative', 'Close', { duration: 3000 });
       return;
     }
 
+    if (this.actualClosingBalance === null || this.actualClosingBalance === undefined || !Number.isFinite(Number(this.actualClosingBalance)) || Number(this.actualClosingBalance) < 0) {
+      this.snackBar.open('Please enter a valid non-negative closing balance', 'Close', { duration: 3000 });
+      return;
+    }
+
+    const safeClosingBalance = Math.round(Number(this.actualClosingBalance) * 100) / 100;
+    this.actualClosingBalance = safeClosingBalance;
+
     const expected = this.shiftSummary?.expectedClosingBalance || 0;
-    if (this.actualClosingBalance === 0 && expected > 0) {
-      const confirmed = confirm(
-        `⚠️ ZERO CASH COUNT WARNING:\n\n` +
-        `Actual counted cash is ₱0.00, but expected cash in drawer is ₱${expected.toFixed(2)}.\n\n` +
-        `Did you perform a physical cash count?\n` +
-        `• Click "Cancel" to go back and count bills and coins.\n` +
-        `• Click "OK" ONLY if the physical cash drawer is truly empty (₱0.00).`
-      );
-      if (!confirmed) {
+    const discrepancy = this.getDiscrepancy();
+    const isMismatch = this.hasClosingCashMismatch();
+
+    // Option A: Blind Recount Prompt on first mismatch, then require remarks on second submit
+    if (isMismatch) {
+      if (!this.closingMismatchPrompted) {
+        this.closingMismatchPrompted = true;
+        const msg = this.isAdmin()
+          ? 'Cash discrepancy detected. Please recount or enter remarks to proceed.'
+          : 'Cash count does not match the expected drawer balance. Please recount your bills and coins.';
+        this.snackBar.open(msg, 'Close', { duration: 5000 });
+        return;
+      }
+
+      if (!this.closingRemarks.trim()) {
+        this.snackBar.open('Please enter a brief reason/remark for the cash discrepancy before closing.', 'Close', { duration: 4000 });
         return;
       }
     }
 
-    const discrepancy = this.getDiscrepancy();
-    if (Math.abs(discrepancy) >= 500 && this.actualClosingBalance > 0) {
-      const confirmed = confirm(
-        `⚠️ LARGE CASH DISCREPANCY DETECTED:\n\n` +
-        `Expected: ₱${expected.toFixed(2)}\n` +
-        `Counted: ₱${this.actualClosingBalance.toFixed(2)}\n` +
-        `Discrepancy: ${discrepancy > 0 ? '+' : ''}₱${discrepancy.toFixed(2)}\n\n` +
-        `Are you sure you want to close this shift with this variance?`
-      );
-      if (!confirmed) {
-        return;
-      }
-    }
+    // Capture shiftId BEFORE closeShift() clears currentShift$ to null
+    const closingShiftId = this.currentShift?.id || null;
 
     this.isLoading = true;
     try {
@@ -379,31 +471,49 @@ export class ShiftControlModal implements OnInit {
       if (!this.isManualOverride) {
         denominations = {};
         for (const b of this.billDenominations) {
-          if (b.count > 0) denominations[b.denomination.toString()] = b.count;
+          const cnt = this.sanitizeCount(b.count);
+          if (cnt > 0) denominations[b.denomination.toString()] = cnt;
         }
         for (const c of this.coinDenominations) {
-          if (c.count > 0) denominations[c.denomination.toString()] = c.count;
+          const cnt = this.sanitizeCount(c.count);
+          if (cnt > 0) denominations[c.denomination.toString()] = cnt;
         }
       }
 
+      const trimmedRemarks = this.closingRemarks.trim();
       await this.cashRegisterService.closeShift(
-        this.actualClosingBalance,
+        safeClosingBalance,
         userName,
         this.isManualOverride,
-        denominations
+        denominations,
+        trimmedRemarks
       );
 
-      // If manual override was used, notify Admins/Managers for audit visibility
-      if (this.isManualOverride) {
+      // Notify Admins/Managers on cash discrepancy
+      if (isMismatch) {
+        const varianceLabel = `${discrepancy > 0 ? '+' : ''}₱${discrepancy.toFixed(2)}`;
         await this.notificationService.notifyAdmins(
-          '⚠️ Shift Closed with Manual Cash Override',
-          userName + ' closed shift with a manual total of ₱' + this.actualClosingBalance.toFixed(2) + ' without itemized denomination breakdown.',
+          '⚠️ Shift Closed with Cash Discrepancy',
+          `${userName} closed shift with ₱${safeClosingBalance.toFixed(2)} (Expected: ₱${expected.toFixed(2)}, Discrepancy: ${varianceLabel}). Remark: "${trimmedRemarks}"`,
           '/store/reports',
-          { shiftId: this.currentShift?.id, staffName: userName, amount: this.actualClosingBalance }
+          { shiftId: closingShiftId, staffName: userName, expected, actual: safeClosingBalance, discrepancy, remarks: trimmedRemarks }
         );
       }
 
-      this.snackBar.open('Shift closed successfully', 'Close', { duration: 3000 });
+      // If manual override was used (Admin), notify Admins/Managers for audit visibility
+      if (this.isManualOverride) {
+        await this.notificationService.notifyAdmins(
+          '⚠️ Shift Closed with Manual Cash Override',
+          userName + ' closed shift with a manual total of ₱' + safeClosingBalance.toFixed(2) + ' without itemized denomination breakdown.',
+          '/store/reports',
+          { shiftId: closingShiftId, staffName: userName, amount: safeClosingBalance }
+        );
+      }
+
+      const successMsg = isMismatch
+        ? 'Shift closed with a recorded cash discrepancy. Management has been notified.'
+        : 'Shift closed successfully';
+      this.snackBar.open(successMsg, 'Close', { duration: 4000 });
       this.dialogRef.close(true);
     } catch (err: any) {
       console.error('Error closing shift:', err);
@@ -420,6 +530,7 @@ export class ShiftControlModal implements OnInit {
     try {
       const result = await this.cashRegisterService.recalculateShiftTotals(this.currentShift.id);
       this.shiftSummary = this.cashRegisterService.getShiftSummary();
+      this.closingMismatchPrompted = false;
       this.snackBar.open('Recalculated. Adjustment: ₱' + result.salesDiff.toFixed(2), 'Close', { duration: 4000 });
     } catch (error: any) {
       this.snackBar.open('Recalculation failed: ' + error.message, 'Close', { duration: 3000 });
@@ -430,7 +541,8 @@ export class ShiftControlModal implements OnInit {
 
   getDiscrepancy(): number {
     if (!this.shiftSummary) return 0;
-    return this.actualClosingBalance - this.shiftSummary.expectedClosingBalance;
+    const actual = Number(this.actualClosingBalance) || 0;
+    return Math.round((actual - this.shiftSummary.expectedClosingBalance) * 100) / 100;
   }
 
   formatDate(val: any): Date | null {

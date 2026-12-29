@@ -79,6 +79,7 @@ export interface ShiftSession {
     isManualOpeningCountOverride?: boolean;
     openingDenominations?: DenominationBreakdown | null;
     openingRemarks?: string;
+    closingRemarks?: string;
     handoverAudit?: HandoverDenominationAudit | null;
 }
 
