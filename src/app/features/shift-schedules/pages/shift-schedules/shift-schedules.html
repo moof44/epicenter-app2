@@ -20,6 +20,16 @@
         <span class="badge-count warn" *ngIf="pendingSwaps().length && isManagerOrAdmin">{{ pendingSwaps().length }}</span>
       </button>
 
+      <button type="button" class="btn-action-outline" (click)="openAutoScheduleConfig()" *ngIf="isManagerOrAdmin">
+        <mat-icon class="btn-icon text-cyan">auto_awesome</mat-icon>
+        <span>Auto-Schedule</span>
+      </button>
+
+      <button type="button" class="btn-action-cyan" (click)="generateThreeWeeks()" *ngIf="isManagerOrAdmin" [disabled]="isGenerating()">
+        <mat-icon class="btn-icon">event_repeat</mat-icon>
+        <span>{{ isGenerating() ? 'Generating...' : 'Generate 3 Weeks' }}</span>
+      </button>
+
       <button type="button" class="btn-action-outline" (click)="openShiftDefinitions()" *ngIf="isManagerOrAdmin">
         <mat-icon class="btn-icon text-cyan">settings</mat-icon>
         <span>Manage Shifts</span>
@@ -61,10 +71,50 @@
         <span class="dot" [style.background]="def.colorHex || '#0284c7'"></span>
         <span>{{ def.name }}</span>
       </span>
+      <span class="legend-pill pinned">
+        <span class="dot pinned"></span>
+        <span>Pinned Leave</span>
+      </span>
       <span class="legend-pill off">
         <span class="dot off"></span>
         <span>Day Off</span>
       </span>
+    </div>
+  </section>
+
+  <!-- ════════════════ 3-WEEK FAIRNESS MONITOR BAR ════════════════ -->
+  <section class="fairness-monitor-card" *ngIf="threeWeekFairness() as fairness">
+    <div class="fairness-header">
+      <div class="fairness-title-group">
+        <mat-icon class="fairness-icon">balance</mat-icon>
+        <div>
+          <strong class="fairness-title">3-Week Shift Fairness Monitor</strong>
+          <span class="fairness-sub">Weeks starting {{ fairness.weekLabels.join(' · ') }} (Target: 14 shifts / 3 wks = 5+5+4)</span>
+        </div>
+      </div>
+      <span class="fairness-status-pill" [class.balanced]="fairness.isBalanced">
+        <mat-icon>{{ fairness.isBalanced ? 'check_circle' : 'tune' }}</mat-icon>
+        <span>{{ fairness.isBalanced ? 'Fairly Balanced' : 'Auto-Rebalances Sat 6AM' }}</span>
+      </span>
+    </div>
+
+    <div class="fairness-staff-grid">
+      <div class="fairness-staff-chip" *ngFor="let stat of fairness.staffStats">
+        <span class="f-staff-name">{{ stat.staffName }}</span>
+        <div class="f-staff-metrics">
+          <span class="f-breakdown">{{ stat.perWeek.join(' + ') }}</span>
+          <strong class="f-total" [class.target-hit]="stat.total === 14">{{ stat.total }} shifts</strong>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ⚠️ Soft-Constraint Relaxation Notices (If pinned leaves caused a rule conflict) -->
+  <section class="schedule-warnings-banner" *ngIf="currentSchedule()?.autoScheduleWarnings?.length">
+    <mat-icon>info</mat-icon>
+    <div class="warnings-list">
+      <strong class="warnings-title">Auto-Scheduler Notices (No Error — Best Valid Fit Applied):</strong>
+      <div class="warning-item" *ngFor="let w of currentSchedule()?.autoScheduleWarnings">{{ w }}</div>
     </div>
   </section>
 
@@ -111,8 +161,8 @@
             </div>
 
             <div class="off-body" *ngIf="!s.shift || s.shift.shiftId === 'OFF'">
-              <mat-icon class="off-icon">beach_access</mat-icon>
-              <span>Rest Day / Off</span>
+              <mat-icon class="off-icon">{{ s.shift?.isPinnedOff ? 'push_pin' : 'beach_access' }}</mat-icon>
+              <span>{{ s.shift?.isPinnedOff ? 'Pinned Leave' : 'Rest Day / Off' }}</span>
             </div>
           </div>
         </div>
@@ -156,10 +206,15 @@
 
             <div class="mob-shift-pill-wrap">
               <ng-container *ngIf="getDayShift(staff.uid, weekInfo().days[activeMobileDayIndex()].dateStr) as shift; else mobOff">
-                <div class="shift-tag" [style.background]="shift.colorHex || '#0284c7'">
+                <div class="mob-pinned-tag" *ngIf="shift.isPinnedOff">
+                  <mat-icon class="pin-mini-icon">push_pin</mat-icon>
+                  <span>Pinned Leave</span>
+                </div>
+                <div class="shift-tag" *ngIf="!shift.isPinnedOff && shift.shiftId !== 'OFF'" [style.background]="shift.colorHex || '#0284c7'">
                   <strong>{{ shift.shiftName }}</strong>
                   <small>{{ formatShiftSchedule(shift) }}</small>
                 </div>
+                <span class="off-tag" *ngIf="!shift.isPinnedOff && shift.shiftId === 'OFF'">Day Off</span>
               </ng-container>
               <ng-template #mobOff>
                 <span class="off-tag">Day Off</span>
@@ -177,6 +232,9 @@
                 <button mat-menu-item *ngFor="let def of shiftDefinitions()" (click)="assignShift(staff, weekInfo().days[activeMobileDayIndex()].dateStr, def)">
                   <span class="menu-dot" [style.background]="def.colorHex || '#0284c7'"></span>
                   {{ def.name }} ({{ formatShiftSchedule(def) }})
+                </button>
+                <button mat-menu-item (click)="pinDayOff(staff, weekInfo().days[activeMobileDayIndex()].dateStr)">
+                  <mat-icon class="text-rose">push_pin</mat-icon> Pin Day Off (Leave)
                 </button>
                 <button mat-menu-item (click)="assignShift(staff, weekInfo().days[activeMobileDayIndex()].dateStr, null)">
                   <mat-icon class="text-amber">beach_access</mat-icon> Set as Day Off
@@ -237,9 +295,16 @@
                 
                 <div class="cell-wrapper" [matMenuTriggerFor]="!isManagerOrAdmin || isPast(day.dateStr) ? null : shiftMenu">
                   <ng-container *ngIf="getDayShift(staff.uid, day.dateStr) as shift; else offCell">
-                    <div class="shift-badge-pill" [style.background]="shift.colorHex || '#0284c7'">
+                    <div class="pinned-leave-pill" *ngIf="shift.isPinnedOff" title="Non-negotiable requested day off (preserved by auto-scheduler)">
+                      <mat-icon class="pin-mini-icon">push_pin</mat-icon>
+                      <span class="pinned-label">Pinned Leave</span>
+                    </div>
+                    <div class="shift-badge-pill" *ngIf="!shift.isPinnedOff && shift.shiftId !== 'OFF'" [style.background]="shift.colorHex || '#0284c7'">
                       <span class="s-name">{{ shift.shiftName }}</span>
                       <span class="s-hours">{{ formatShiftSchedule(shift) }}</span>
+                    </div>
+                    <div class="off-badge-pill" *ngIf="!shift.isPinnedOff && shift.shiftId === 'OFF'">
+                      <span>Day Off</span>
                     </div>
                   </ng-container>
 
@@ -262,6 +327,10 @@
                     <span class="menu-time">{{ formatShiftSchedule(def) }}</span>
                   </button>
                   <mat-divider></mat-divider>
+                  <button mat-menu-item (click)="pinDayOff(staff, day.dateStr)">
+                    <mat-icon class="text-rose">push_pin</mat-icon>
+                    <span>Pin Day Off (Leave)</span>
+                  </button>
                   <button mat-menu-item (click)="assignShift(staff, day.dateStr, null)">
                     <mat-icon class="text-amber">beach_access</mat-icon>
                     <span>Set as Day Off</span>

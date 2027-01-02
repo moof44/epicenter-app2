@@ -21,11 +21,14 @@ import {
   ShiftDefinition,
   StaffWeeklyAssignment,
   DayShiftAssignment,
-  ShiftSwapRequest
+  ShiftSwapRequest,
+  ShiftAutoScheduleConfig
 } from '../../../../core/models/shift-schedule.model';
 import { User } from '../../../../core/models/user.model';
 import { ShiftDefinitionModalComponent } from '../../components/shift-definition-modal/shift-definition-modal';
 import { ShiftSwapModalComponent } from '../../components/shift-swap-modal/shift-swap-modal';
+import { AutoScheduleConfigModalComponent } from '../../components/auto-schedule-config-modal/auto-schedule-config-modal';
+import { countStaffShiftsInWeek } from '../../../../core/utils/shift-auto-scheduler.utils';
 import { Subscription } from 'rxjs';
 import { fadeIn } from '../../../../core/animations/animations';
 
@@ -64,12 +67,20 @@ export class ShiftSchedulesComponent implements OnInit, OnDestroy {
   pendingSwaps = signal<ShiftSwapRequest[]>([]);
   isLoading = signal<boolean>(true);
   isCopying = signal<boolean>(false);
+  isGenerating = signal<boolean>(false);
+  autoScheduleConfig = signal<ShiftAutoScheduleConfig | null>(null);
+  threeWeekFairness = signal<{
+    weekLabels: string[];
+    staffStats: { staffId: string; staffName: string; perWeek: number[]; total: number }[];
+    isBalanced: boolean;
+  } | null>(null);
 
   // Mobile active day index (0..6)
   activeMobileDayIndex = signal<number>(0);
 
   private scheduleSub?: Subscription;
   private swapSub?: Subscription;
+  private configSub?: Subscription;
 
   get isManagerOrAdmin(): boolean {
     return this.authService.hasAnyRole(['ADMIN', 'MANAGER']);
@@ -101,6 +112,7 @@ export class ShiftSchedulesComponent implements OnInit, OnDestroy {
     this.syncMobileActiveDay();
     this.loadDefinitions();
     this.loadStaffUsers();
+    this.loadAutoScheduleConfig();
     this.loadScheduleForWeek();
     this.loadPendingSwaps();
   }
@@ -108,6 +120,7 @@ export class ShiftSchedulesComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.scheduleSub?.unsubscribe();
     this.swapSub?.unsubscribe();
+    this.configSub?.unsubscribe();
   }
 
   private syncMobileActiveDay(): void {
@@ -126,6 +139,18 @@ export class ShiftSchedulesComponent implements OnInit, OnDestroy {
   loadStaffUsers(): void {
     this.userService.getStaffUsers().subscribe(users => {
       this.staffList.set((users || []).filter(u => u.isActive !== false));
+      this.refreshThreeWeekFairness();
+    });
+  }
+
+  loadAutoScheduleConfig(): void {
+    this.configSub?.unsubscribe();
+    this.configSub = this.scheduleService.getAutoScheduleConfig().subscribe({
+      next: (cfg) => {
+        this.autoScheduleConfig.set(cfg || null);
+        this.refreshThreeWeekFairness();
+      },
+      error: (err) => console.warn('Error loading auto-schedule config:', err)
     });
   }
 
@@ -138,12 +163,70 @@ export class ShiftSchedulesComponent implements OnInit, OnDestroy {
       next: (sched) => {
         this.currentSchedule.set(sched);
         this.isLoading.set(false);
+        this.refreshThreeWeekFairness();
       },
       error: (err) => {
         console.error('Error loading schedule:', err);
         this.isLoading.set(false);
       }
     });
+  }
+
+  async refreshThreeWeekFairness(): Promise<void> {
+    const cfg = this.autoScheduleConfig();
+    const staff = this.staffList();
+    let poolIds: string[] = [];
+
+    if (cfg?.rotationStaffIds?.length === 3) {
+      poolIds = cfg.rotationStaffIds;
+    } else if (staff.length > 0) {
+      poolIds = staff
+        .filter(u => !u.roles?.includes('ADMIN') && !u.roles?.includes('MANAGER'))
+        .slice(0, 3)
+        .map(u => u.uid);
+    }
+
+    if (poolIds.length !== 3) {
+      this.threeWeekFairness.set(null);
+      return;
+    }
+
+    const baseSunday = new Date(this.weekInfo().startDate + 'T00:00:00');
+    const weekRanges = [0, 1, 2].map(offset => {
+      const d = new Date(baseSunday);
+      d.setDate(baseSunday.getDate() + offset * 7);
+      return this.scheduleService.getWeekRange(d);
+    });
+
+    try {
+      const schedules = await Promise.all(
+        weekRanges.map((wr, idx) =>
+          idx === 0 && this.currentSchedule()?.id === wr.weekId
+            ? Promise.resolve(this.currentSchedule())
+            : this.scheduleService.getWeeklyScheduleOnce(wr.weekId)
+        )
+      );
+
+      const staffStats = poolIds.map(id => {
+        const user = staff.find(u => u.uid === id);
+        const perWeek = schedules.map(s => countStaffShiftsInWeek(s, id));
+        const total = perWeek.reduce((a, b) => a + b, 0);
+        return {
+          staffId: id,
+          staffName: user?.displayName || 'Staff',
+          perWeek,
+          total
+        };
+      });
+
+      const totals = staffStats.map(s => s.total);
+      const isBalanced = totals.every(t => t === 14) || (Math.max(...totals) - Math.min(...totals) <= 1 && Math.max(...totals) > 0);
+      const weekLabels = weekRanges.map(wr => wr.days[0].formattedDate);
+
+      this.threeWeekFairness.set({ weekLabels, staffStats, isBalanced });
+    } catch (err) {
+      console.warn('Unable to compute 3-week fairness monitor:', err);
+    }
   }
 
   loadPendingSwaps(): void {
@@ -222,8 +305,148 @@ export class ShiftSchedulesComponent implements OnInit, OnDestroy {
         dateStr,
         dayAssignment
       );
+      this.refreshThreeWeekFairness();
     } catch (err: any) {
       this.snackBar.open(err.message || 'Failed to update shift', 'Close', { duration: 4000 });
+    }
+  }
+
+  async pinDayOff(staff: User, dateStr: string): Promise<void> {
+    if (!this.isManagerOrAdmin) {
+      this.snackBar.open('Only Managers and Admins can pin leave days.', 'Close', { duration: 3000 });
+      return;
+    }
+
+    if (this.isPast(dateStr)) {
+      this.snackBar.open('Past schedules are locked and cannot be modified.', 'Close', { duration: 3000 });
+      return;
+    }
+
+    const weekInfo = this.weekInfo();
+    const pinnedOff: DayShiftAssignment = {
+      shiftId: 'OFF',
+      shiftName: 'Pinned Leave',
+      startTime: '-',
+      endTime: '-',
+      isFlexible: false,
+      colorHex: '#f43f5e',
+      isPinnedOff: true
+    };
+
+    try {
+      await this.scheduleService.updateDayAssignment(
+        weekInfo.weekId,
+        weekInfo.startDate,
+        weekInfo.endDate,
+        staff.uid,
+        staff.displayName,
+        staff.roles || [],
+        dateStr,
+        pinnedOff
+      );
+      this.snackBar.open(`Pinned non-negotiable leave for ${staff.displayName} on ${dateStr}.`, 'Close', { duration: 3000 });
+      this.refreshThreeWeekFairness();
+    } catch (err: any) {
+      this.snackBar.open(err.message || 'Failed to pin leave day', 'Close', { duration: 4000 });
+    }
+  }
+
+  openAutoScheduleConfig(): void {
+    const dialogRef = this.dialog.open(AutoScheduleConfigModalComponent, {
+      width: '620px',
+      maxWidth: '95vw',
+      data: {
+        config: this.autoScheduleConfig(),
+        staffList: this.staffList(),
+        shiftDefinitions: this.shiftDefinitions()
+      }
+    });
+
+    dialogRef.afterClosed().subscribe(saved => {
+      if (saved) {
+        this.autoScheduleConfig.set(saved);
+        this.refreshThreeWeekFairness();
+      }
+    });
+  }
+
+  async generateThreeWeeks(): Promise<void> {
+    if (!this.isManagerOrAdmin || this.isGenerating()) return;
+
+    const cfg = this.autoScheduleConfig();
+    if (!cfg || cfg.rotationStaffIds?.length !== 3) {
+      this.snackBar.open('Please select the 3 rotation staff members in Auto-Schedule Settings first.', 'Close', { duration: 4000 });
+      this.openAutoScheduleConfig();
+      return;
+    }
+
+    const allStaff = this.staffList();
+    const rotationStaff = cfg.rotationStaffIds
+      .map(id => allStaff.find(u => u.uid === id))
+      .filter((u): u is User => !!u)
+      .map(u => ({ staffId: u.uid, staffName: u.displayName, roles: u.roles || [] }));
+
+    if (rotationStaff.length !== 3) {
+      this.snackBar.open('One or more rotation staff are inactive or missing. Please update Auto-Schedule Settings.', 'Close', { duration: 4000 });
+      this.openAutoScheduleConfig();
+      return;
+    }
+
+    const defs = this.shiftDefinitions();
+    const openingShift = defs.find(d => d.id === cfg.openingShiftId) || defs[0];
+    const closingShift = defs.find(d => d.id === cfg.closingShiftId) || defs.find(d => d.id === 'night') || defs[1];
+
+    if (!openingShift || !closingShift) {
+      this.snackBar.open('Opening or Closing shift definition not found.', 'Close', { duration: 3500 });
+      return;
+    }
+
+    // Never overwrite past days: if viewed week contains past dates, start from next Sunday
+    const currentWeek = this.weekInfo();
+    const hasPastDays = currentWeek.days.some(d => this.isPast(d.dateStr));
+    const startSunday = new Date(currentWeek.startDate + 'T00:00:00');
+    if (hasPastDays) {
+      startSunday.setDate(startSunday.getDate() + 7);
+    }
+
+    const firstWeek = this.scheduleService.getWeekRange(startSunday);
+    const endSunday = new Date(startSunday);
+    endSunday.setDate(startSunday.getDate() + 14);
+    const thirdWeek = this.scheduleService.getWeekRange(endSunday);
+
+    const confirmed = confirm(
+      `Generate fair 3-week schedule (${firstWeek.startDate} to ${thirdWeek.endDate}) for ${rotationStaff.map(s => s.staffName).join(', ')}?\n\n` +
+      `• Enforces 5/5/4 equal 3-week rotation (14 shifts each)\n` +
+      `• Blocks double shifts & clopenings (Close → Next Open)\n` +
+      `• Preserves all Pinned Leave days`
+    );
+    if (!confirmed) return;
+
+    this.isGenerating.set(true);
+    try {
+      const result = await this.scheduleService.generateThreeWeekSchedule(
+        startSunday,
+        rotationStaff,
+        openingShift,
+        closingShift,
+        3
+      );
+
+      await this.refreshThreeWeekFairness();
+
+      if (result.warnings.length > 0) {
+        this.snackBar.open(
+          `3-week schedule generated with ${result.warnings.length} rule relaxation notice(s) due to pinned leave conflicts.`,
+          'Close',
+          { duration: 6000 }
+        );
+      } else {
+        this.snackBar.open('Fair 3-week schedule generated successfully!', 'Close', { duration: 4000 });
+      }
+    } catch (err: any) {
+      this.snackBar.open(err.message || 'Failed to generate 3-week schedule', 'Close', { duration: 4000 });
+    } finally {
+      this.isGenerating.set(false);
     }
   }
 

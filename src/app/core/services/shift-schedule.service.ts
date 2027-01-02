@@ -21,11 +21,19 @@ import {
     DayShiftAssignment,
     StaffWeeklyAssignment,
     WeeklySchedule,
-    ShiftSwapRequest
+    ShiftSwapRequest,
+    ShiftAutoScheduleConfig
 } from '../models/shift-schedule.model';
 import { AuthService } from './auth.service';
 import { UserService } from './user.service';
 import { toLocalDateStr } from '../utils/date.utils';
+import {
+    RotationStaffMember,
+    determineNextWeekTargets,
+    extractPinnedOffDates,
+    findSaturdayCloserId,
+    generateFairWeeklySchedule
+} from '../utils/shift-auto-scheduler.utils';
 
 export const DEFAULT_SHIFTS: ShiftDefinition[] = [
     {
@@ -315,7 +323,9 @@ export class ShiftScheduleService {
             startTime: shift.startTime || '08:00',
             endTime: shift.endTime || '15:00',
             isFlexible: Boolean(shift.isFlexible),
-            colorHex: shift.colorHex || '#0284c7'
+            colorHex: shift.colorHex || '#0284c7',
+            ...(shift.isPinnedOff ? { isPinnedOff: true } : {}),
+            ...(shift.notes ? { notes: shift.notes } : {})
         } : null;
 
         // Set assignment
@@ -545,5 +555,129 @@ export class ShiftScheduleService {
             reviewedAt: Timestamp.now(),
             rejectionReason: reason || 'Declined by Management'
         });
+    }
+
+    // =========================================================================
+    // 5. 3-WEEK FAIR AUTO-SCHEDULER & ROTATION POOL CONFIG
+    // =========================================================================
+
+    getAutoScheduleConfig(): Observable<ShiftAutoScheduleConfig | null> {
+        const ref = doc(this.firestore, 'system', 'shift_auto_schedule_config');
+        return docData(ref) as Observable<ShiftAutoScheduleConfig | null>;
+    }
+
+    async saveAutoScheduleConfig(config: ShiftAutoScheduleConfig): Promise<void> {
+        const user = this.authService.userProfile();
+        const ref = doc(this.firestore, 'system', 'shift_auto_schedule_config');
+        await setDoc(ref, {
+            enabled: Boolean(config.enabled),
+            rotationStaffIds: config.rotationStaffIds || [],
+            openingShiftId: config.openingShiftId || 'opening',
+            closingShiftId: config.closingShiftId || 'night',
+            lookaheadWeeks: config.lookaheadWeeks || 3,
+            updatedAt: Timestamp.now(),
+            updatedBy: user?.displayName || user?.email || user?.uid || 'Admin'
+        }, { merge: true });
+    }
+
+    async getWeeklyScheduleOnce(weekId: string): Promise<WeeklySchedule | null> {
+        const snap = await getDoc(doc(this.firestore, 'weekly_schedules', weekId));
+        if (!snap.exists()) return null;
+        return { ...(snap.data() as WeeklySchedule), id: snap.id };
+    }
+
+    /**
+     * Generates a fair 3-week schedule block starting at startReferenceDate (Sunday-based),
+     * preserving any Pinned Leave (isPinnedOff) cells and non-rotation staff assignments.
+     */
+    async generateThreeWeekSchedule(
+        startReferenceDate: Date,
+        rotationStaff: RotationStaffMember[],
+        openingShift: ShiftDefinition,
+        closingShift: ShiftDefinition,
+        weeksCount = 3
+    ): Promise<{ weeksGenerated: string[]; warnings: string[] }> {
+        if (rotationStaff.length !== 3) {
+            throw new Error('Please select exactly 3 staff members in Auto-Schedule Settings first.');
+        }
+
+        const user = this.authService.userProfile();
+        const staffIds = rotationStaff.map(s => s.staffId);
+
+        // Fetch 2 preceding weeks for rolling 3-week fairness continuity
+        const baseRange = this.getWeekRange(startReferenceDate);
+        const baseSunday = new Date(baseRange.startDate + 'T00:00:00');
+
+        const prev2Date = new Date(baseSunday);
+        prev2Date.setDate(baseSunday.getDate() - 14);
+        const prev1Date = new Date(baseSunday);
+        prev1Date.setDate(baseSunday.getDate() - 7);
+
+        const prev2Week = await this.getWeeklyScheduleOnce(this.getWeekRange(prev2Date).weekId);
+        const prev1Week = await this.getWeeklyScheduleOnce(this.getWeekRange(prev1Date).weekId);
+
+        const historyWindow: (WeeklySchedule | null)[] = [prev2Week, prev1Week];
+        let prevSatCloserId = findSaturdayCloserId(prev1Week, closingShift.id);
+
+        const weeksGenerated: string[] = [];
+        const allWarnings: string[] = [];
+
+        for (let offset = 0; offset < weeksCount; offset++) {
+            const targetDate = new Date(baseSunday);
+            targetDate.setDate(baseSunday.getDate() + offset * 7);
+            const weekRange = this.getWeekRange(targetDate);
+            const weekDays = weekRange.days.map(d => d.dateStr);
+
+            // Preserve pinned leave dates & any non-rotation staff assignments from existing doc
+            const existingDoc = await this.getWeeklyScheduleOnce(weekRange.weekId);
+            const pinnedOffDates = extractPinnedOffDates(existingDoc, staffIds);
+
+            const targetCounts = determineNextWeekTargets(staffIds, historyWindow, pinnedOffDates);
+            const solved = generateFairWeeklySchedule({
+                staffMembers: rotationStaff,
+                weekDays,
+                targetShiftCounts: targetCounts,
+                pinnedOffDates,
+                previousSaturdayCloserId: prevSatCloserId,
+                openingShift,
+                closingShift
+            });
+
+            // Merge non-rotation staff from existing schedule (if any)
+            const mergedAssignments: Record<string, StaffWeeklyAssignment> = {};
+            if (existingDoc?.assignments) {
+                for (const [sid, sData] of Object.entries(existingDoc.assignments)) {
+                    if (!staffIds.includes(sid)) {
+                        mergedAssignments[sid] = sData;
+                    }
+                }
+            }
+            for (const [sid, sData] of Object.entries(solved.assignments)) {
+                mergedAssignments[sid] = sData;
+            }
+
+            const newSchedule: WeeklySchedule = {
+                id: weekRange.weekId,
+                startDate: weekRange.startDate,
+                endDate: weekRange.endDate,
+                status: 'PUBLISHED',
+                assignments: mergedAssignments,
+                autoGenerated: true,
+                autoScheduleWarnings: solved.warnings,
+                createdBy: user?.uid || 'auto_scheduler',
+                createdByName: user?.displayName || 'Auto Scheduler',
+                createdAt: existingDoc?.createdAt || Timestamp.now(),
+                updatedAt: Timestamp.now()
+            };
+
+            await setDoc(doc(this.firestore, 'weekly_schedules', weekRange.weekId), newSchedule);
+
+            historyWindow.push(newSchedule);
+            prevSatCloserId = solved.saturdayCloserId;
+            weeksGenerated.push(weekRange.weekId);
+            allWarnings.push(...solved.warnings.map(w => `[${weekRange.startDate}] ${w}`));
+        }
+
+        return { weeksGenerated, warnings: allWarnings };
     }
 }

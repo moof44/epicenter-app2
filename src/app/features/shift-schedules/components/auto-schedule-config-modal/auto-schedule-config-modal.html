@@ -1,0 +1,95 @@
+<div class="auto-config-wrapper">
+  <div class="modal-header">
+    <div class="header-left">
+      <div class="icon-circle">
+        <mat-icon>auto_awesome</mat-icon>
+      </div>
+      <div>
+        <h2 class="modal-title">3-Week Fair Auto-Scheduler</h2>
+        <p class="modal-subtitle">Configure the 3-staff rotation pool & Saturday 6:00 AM self-correction</p>
+      </div>
+    </div>
+    <button mat-icon-button class="close-btn" (click)="close()">
+      <mat-icon>close</mat-icon>
+    </button>
+  </div>
+
+  <div class="modal-body">
+    <!-- Enable / Disable Saturday 6AM Cron -->
+    <div class="toggle-card">
+      <div class="toggle-info">
+        <strong class="toggle-title">Saturday 6:00 AM Auto-Check & Regenerate</strong>
+        <span class="toggle-desc">Checks actual shifts worked this week (including swaps) and automatically balances the next 3 weeks while preserving pinned leaves.</span>
+      </div>
+      <mat-slide-toggle [(ngModel)]="enabled" color="primary"></mat-slide-toggle>
+    </div>
+
+    <!-- Staff Pool Selection (3 Staff) -->
+    <div class="section-block">
+      <div class="section-head">
+        <span class="section-title">Rotation Staff Pool (14 Shifts / Week → 5 / 5 / 4)</span>
+        <span class="count-pill" [class.valid]="selectedStaffIds.size === 3">
+          {{ selectedStaffIds.size }} / 3 Selected
+        </span>
+      </div>
+
+      <div class="staff-grid">
+        <div class="staff-option"
+             *ngFor="let staff of data.staffList"
+             [class.selected]="isStaffSelected(staff.uid)">
+          <mat-checkbox
+            [checked]="isStaffSelected(staff.uid)"
+            (change)="toggleStaff(staff.uid, $event.checked)"
+            color="primary">
+          </mat-checkbox>
+          <div class="staff-meta">
+            <strong class="staff-name">{{ staff.displayName }}</strong>
+            <span class="staff-roles">{{ staff.roles.join(', ') }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Opening & Closing Shift Mapping -->
+    <div class="section-block">
+      <div class="section-head">
+        <span class="section-title">Daily Shift Definitions</span>
+      </div>
+      <div class="shift-select-grid">
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Opening Shift</mat-label>
+          <mat-select [(ngModel)]="openingShiftId">
+            <mat-option *ngFor="let def of data.shiftDefinitions" [value]="def.id">
+              {{ def.name }} ({{ def.startTime }} – {{ def.endTime }})
+            </mat-option>
+          </mat-select>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Closing Shift</mat-label>
+          <mat-select [(ngModel)]="closingShiftId">
+            <mat-option *ngFor="let def of data.shiftDefinitions" [value]="def.id">
+              {{ def.name }} ({{ def.startTime }} – {{ def.endTime }})
+            </mat-option>
+          </mat-select>
+        </mat-form-field>
+      </div>
+    </div>
+
+    <!-- Rule Priority Info -->
+    <div class="rules-summary-box">
+      <mat-icon>info</mat-icon>
+      <div class="rules-text">
+        <strong>Rule Priority:</strong> Pinned Leaves (Non-negotiable) → Equal 4-Shift Rotation (14 shifts / 3 wks) → No Double Shifts &amp; No Clopenings (Close → Next Open) → Balanced Open/Close mix.
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-footer">
+    <button mat-button class="cancel-btn" (click)="close()">Cancel</button>
+    <button mat-raised-button color="primary" class="save-btn" (click)="save()" [disabled]="!canSave || isSaving">
+      <mat-icon>save</mat-icon>
+      {{ isSaving ? 'Saving...' : 'Save Rotation Settings' }}
+    </button>
+  </div>
+</div>

@@ -1,8 +1,8 @@
 # Active Context & Current State
 
-> **Last Updated**: 2026-12-30 04:20 AM  
-> **Status**: Healthy / Deployed to Production — Updated `autoRolloverWeeklyShiftSchedule` Cloud Function from Saturday 7:00 PM PHT to Saturday 6:00 AM PHT (`0 6 * * 6`) and deployed to Firebase Functions.  
-> **Active Milestone**: Shift Management & Schedule Automation (Live in Production)
+> **Last Updated**: 2027-01-02 09:08 AM  
+> **Status**: Healthy / Ready for Testing & Deployment — Implemented 3-Week Fair Shift Auto-Scheduler (5/5/4 equal 14-shift 3-week rotation, soft-constraint DP solver, Rotation Pool config modal, non-negotiable Pinned Leave days, 3-Week Fairness Monitor, and upgraded Saturday 6:00 AM PHT `autoRolloverWeeklyShiftSchedule` Cloud Function). All builds (`functions`, `gym-app`, `members-portal`) and solver tests passed.  
+> **Active Milestone**: 3-Week Fair Shift Auto-Scheduler & Weekly Self-Correction (Built & Verified)
 
 ---
 

@@ -1511,30 +1511,91 @@ export const syncAllMembersProgressScans = functions.https.onCall(async (data: a
     return { success: true, updatedMembersCount: updatedCount, totalMembers: membersSnap.size };
 });
 
+import {
+    RotationStaffMember,
+    ShiftDefLike,
+    determineNextWeekTargets,
+    extractPinnedOffDates,
+    findSaturdayCloserId,
+    generateFairWeeklySchedule
+} from './shift-auto-scheduler';
+
 /**
  * Scheduled Cloud Function running every Saturday at 6:00 AM Manila Time.
- * Automatically duplicates the current week's shift schedule into next week if not already created.
+ * Replaces the legacy verbatim copy with the 3-Week Fair Shift Auto-Scheduler:
+ *   1. Inspects actual shifts worked this week & last week (including swaps/edits).
+ *   2. Regenerates the next 3 upcoming weeks with fair 5/5/4 rotation (14 shifts / 3 weeks each).
+ *   3. Blocks double shifts & clopenings (including Sat Close -> Sun Open) via soft-constraint DP solver.
+ *   4. Preserves all non-negotiable Pinned Leave (isPinnedOff) days and non-rotation staff assignments.
  */
 export const autoRolloverWeeklyShiftSchedule = functions.pubsub
     .schedule('0 6 * * 6')
     .timeZone('Asia/Manila')
-    .onRun(async (context) => {
+    .onRun(async () => {
         const db = admin.firestore();
-        console.log('Running autoRolloverWeeklyShiftSchedule (Saturday 6:00 AM PHT)...');
+        console.log('Running autoRolloverWeeklyShiftSchedule (3-Week Fair Auto-Check, Saturday 6:00 AM PHT)...');
 
         try {
-            // Get Manila now
+            // 1. Load Auto-Schedule Config
+            const cfgSnap = await db.collection('system').doc('shift_auto_schedule_config').get();
+            if (!cfgSnap.exists) {
+                console.log('Auto-schedule config (system/shift_auto_schedule_config) not found. Skipping.');
+                return null;
+            }
+
+            const cfg = cfgSnap.data() || {};
+            if (!cfg.enabled) {
+                console.log('Auto-scheduler is disabled in system/shift_auto_schedule_config. Skipping.');
+                return null;
+            }
+
+            const rotationStaffIds: string[] = Array.isArray(cfg.rotationStaffIds) ? cfg.rotationStaffIds : [];
+            if (rotationStaffIds.length !== 3) {
+                console.log(`Auto-scheduler requires 3 rotation staff; found ${rotationStaffIds.length}. Skipping.`);
+                return null;
+            }
+
+            // 2. Resolve rotation staff profiles
+            const staffMembers: RotationStaffMember[] = [];
+            for (const uid of rotationStaffIds) {
+                const uSnap = await db.collection('users').doc(uid).get();
+                if (!uSnap.exists) continue;
+                const uData = uSnap.data() || {};
+                if (uData.isActive === false) continue;
+                staffMembers.push({
+                    staffId: uid,
+                    staffName: uData.displayName || uData.email || 'Staff',
+                    roles: Array.isArray(uData.roles) ? uData.roles : ['STAFF']
+                });
+            }
+
+            if (staffMembers.length !== 3) {
+                console.log(`Only ${staffMembers.length}/3 active rotation staff found in users collection. Skipping.`);
+                return null;
+            }
+
+            // 3. Resolve Opening & Closing Shift Definitions (with safe defaults)
+            const openingShiftId: string = cfg.openingShiftId || 'opening';
+            const closingShiftId: string = cfg.closingShiftId || 'night';
+            const lookaheadWeeks: number = Math.min(Math.max(Number(cfg.lookaheadWeeks) || 3, 1), 6);
+
+            const [openSnap, closeSnap] = await Promise.all([
+                db.collection('shift_definitions').doc(openingShiftId).get(),
+                db.collection('shift_definitions').doc(closingShiftId).get()
+            ]);
+
+            const openingShift: ShiftDefLike = openSnap.exists
+                ? { id: openSnap.id, ...(openSnap.data() as any) }
+                : { id: 'opening', name: 'Opening Shift', startTime: '08:00', endTime: '15:00', requiredHours: 7, isFlexible: false, colorHex: '#f59e0b' };
+
+            const closingShift: ShiftDefLike = closeSnap.exists
+                ? { id: closeSnap.id, ...(closeSnap.data() as any) }
+                : { id: 'night', name: 'Night / Closing Shift', startTime: '15:00', endTime: '22:00', requiredHours: 7, isFlexible: false, colorHex: '#8b5cf6' };
+
+            // 4. Compute Manila dates (Today is Saturday -> current week = Sun..Sat ending today)
             const now = new Date();
             const manilaStr = now.toLocaleString('en-US', { timeZone: 'Asia/Manila' });
             const manilaNow = new Date(manilaStr);
-
-            // Saturday today: calculate current week's Sunday (6 days ago)
-            const currentSunday = new Date(manilaNow);
-            currentSunday.setDate(manilaNow.getDate() - 6);
-            currentSunday.setHours(0, 0, 0, 0);
-
-            const currentSaturday = new Date(manilaNow);
-            currentSaturday.setHours(23, 59, 59, 999);
 
             const formatYMD = (d: Date) => {
                 const y = d.getFullYear();
@@ -1543,102 +1604,110 @@ export const autoRolloverWeeklyShiftSchedule = functions.pubsub
                 return `${y}-${m}-${day}`;
             };
 
-            const currentStartDate = formatYMD(currentSunday);
-            const currentEndDate = formatYMD(currentSaturday);
-            const currentWeekId = `${currentStartDate}_${currentEndDate}`;
-
-            // Next week: Tomorrow (Sunday) to next Saturday
-            const nextSunday = new Date(manilaNow);
-            nextSunday.setDate(manilaNow.getDate() + 1);
-            nextSunday.setHours(0, 0, 0, 0);
-
-            const nextSaturday = new Date(nextSunday);
-            nextSaturday.setDate(nextSunday.getDate() + 6);
-            nextSaturday.setHours(23, 59, 59, 999);
-
-            const nextStartDate = formatYMD(nextSunday);
-            const nextEndDate = formatYMD(nextSaturday);
-            const nextWeekId = `${nextStartDate}_${nextEndDate}`;
-
-            // Check if next week schedule already exists
-            const nextWeekDoc = await db.collection('weekly_schedules').doc(nextWeekId).get();
-            if (nextWeekDoc.exists) {
-                console.log(`Next week schedule ${nextWeekId} already exists. Skipping auto-duplication.`);
-                return null;
-            }
-
-            // Fetch current week schedule
-            const currentWeekDoc = await db.collection('weekly_schedules').doc(currentWeekId).get();
-            if (!currentWeekDoc.exists) {
-                console.log(`Current week schedule ${currentWeekId} not found. Skipping auto-duplication.`);
-                return null;
-            }
-
-            const currentData = currentWeekDoc.data() || {};
-            const currentAssignments = currentData.assignments || {};
-
-            const nextAssignments: any = {};
-
-            // Days array for current week and next week
-            const currentDays: string[] = [];
-            const nextDays: string[] = [];
-            for (let i = 0; i < 7; i++) {
-                const cDay = new Date(currentSunday);
-                cDay.setDate(currentSunday.getDate() + i);
-                currentDays.push(formatYMD(cDay));
-
-                const nDay = new Date(nextSunday);
-                nDay.setDate(nextSunday.getDate() + i);
-                nextDays.push(formatYMD(nDay));
-            }
-
-            for (const [staffId, staffData] of Object.entries<any>(currentAssignments)) {
-                const newDays: any = {};
-                let scheduledHours = 0;
-                let daysScheduled = 0;
-
+            const buildWeekMeta = (sunday: Date) => {
+                const days: string[] = [];
                 for (let i = 0; i < 7; i++) {
-                    const srcDate = currentDays[i];
-                    const targetDate = nextDays[i];
-                    const shift = staffData.days?.[srcDate] || null;
-
-                    newDays[targetDate] = shift;
-                    if (shift && shift.shiftId !== 'OFF') {
-                        daysScheduled++;
-                        scheduledHours += shift.isFlexible ? 7 : (shift.requiredHours || 7);
-                    }
+                    const d = new Date(sunday);
+                    d.setDate(sunday.getDate() + i);
+                    days.push(formatYMD(d));
                 }
-
-                nextAssignments[staffId] = {
-                    staffId: staffData.staffId,
-                    staffName: staffData.staffName,
-                    roles: staffData.roles || [],
-                    days: newDays,
-                    totalScheduledHours: scheduledHours,
-                    daysScheduled,
-                    hasDayOff: daysScheduled < 7
-                };
-            }
-
-            const newSchedulePayload = {
-                id: nextWeekId,
-                startDate: nextStartDate,
-                endDate: nextEndDate,
-                status: 'PUBLISHED',
-                assignments: nextAssignments,
-                createdBy: 'system_auto_scheduler',
-                createdByName: 'Auto Scheduler (Saturday 6AM PHT)',
-                createdAt: admin.firestore.FieldValue.serverTimestamp(),
-                updatedAt: admin.firestore.FieldValue.serverTimestamp()
+                const startDate = days[0];
+                const endDate = days[6];
+                return { weekId: `${startDate}_${endDate}`, startDate, endDate, days };
             };
 
-            await db.collection('weekly_schedules').doc(nextWeekId).set(newSchedulePayload);
-            console.log(`Successfully auto-created next week schedule: ${nextWeekId}`);
+            // Current week's Sunday (6 days before Saturday; handles any day safely via getDay())
+            const currentSunday = new Date(manilaNow);
+            currentSunday.setDate(manilaNow.getDate() - manilaNow.getDay());
+            currentSunday.setHours(0, 0, 0, 0);
 
-            // Notify Management
+            const prevSunday = new Date(currentSunday);
+            prevSunday.setDate(currentSunday.getDate() - 7);
+
+            const currentMeta = buildWeekMeta(currentSunday);
+            const prevMeta = buildWeekMeta(prevSunday);
+
+            const [prevWeekSnap, currentWeekSnap] = await Promise.all([
+                db.collection('weekly_schedules').doc(prevMeta.weekId).get(),
+                db.collection('weekly_schedules').doc(currentMeta.weekId).get()
+            ]);
+
+            const prevWeekData = prevWeekSnap.exists ? prevWeekSnap.data() : null;
+            const currentWeekData = currentWeekSnap.exists ? currentWeekSnap.data() : null;
+
+            const historyWindow: any[] = [prevWeekData, currentWeekData];
+            let prevSatCloserId = findSaturdayCloserId(currentWeekData, closingShift.id);
+
+            const generatedWeekIds: string[] = [];
+            const allWarnings: string[] = [];
+
+            // 5. Regenerate next 3 upcoming weeks (+1, +2, +3)
+            for (let offset = 1; offset <= lookaheadWeeks; offset++) {
+                const targetSunday = new Date(currentSunday);
+                targetSunday.setDate(currentSunday.getDate() + offset * 7);
+                const meta = buildWeekMeta(targetSunday);
+
+                const existingSnap = await db.collection('weekly_schedules').doc(meta.weekId).get();
+                const existingData = existingSnap.exists ? existingSnap.data() : null;
+
+                // Preserve non-negotiable Pinned Leave dates
+                const pinnedOffDates = extractPinnedOffDates(existingData, rotationStaffIds);
+                const targetCounts = determineNextWeekTargets(rotationStaffIds, historyWindow, pinnedOffDates);
+
+                const solved = generateFairWeeklySchedule({
+                    staffMembers,
+                    weekDays: meta.days,
+                    targetShiftCounts: targetCounts,
+                    pinnedOffDates,
+                    previousSaturdayCloserId: prevSatCloserId,
+                    openingShift,
+                    closingShift
+                });
+
+                // Preserve non-rotation staff assignments if present
+                const mergedAssignments: Record<string, any> = {};
+                if (existingData?.assignments) {
+                    for (const [sid, sData] of Object.entries<any>(existingData.assignments)) {
+                        if (!rotationStaffIds.includes(sid)) {
+                            mergedAssignments[sid] = sData;
+                        }
+                    }
+                }
+                for (const [sid, sData] of Object.entries<any>(solved.assignments)) {
+                    mergedAssignments[sid] = sData;
+                }
+
+                const newSchedulePayload = {
+                    id: meta.weekId,
+                    startDate: meta.startDate,
+                    endDate: meta.endDate,
+                    status: 'PUBLISHED',
+                    assignments: mergedAssignments,
+                    autoGenerated: true,
+                    autoScheduleWarnings: solved.warnings,
+                    createdBy: 'system_auto_scheduler',
+                    createdByName: 'Auto Scheduler (Saturday 6AM PHT)',
+                    createdAt: existingData?.createdAt || admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+                };
+
+                await db.collection('weekly_schedules').doc(meta.weekId).set(newSchedulePayload);
+
+                historyWindow.push(newSchedulePayload);
+                prevSatCloserId = solved.saturdayCloserId;
+                generatedWeekIds.push(meta.weekId);
+                allWarnings.push(...solved.warnings.map(w => `[${meta.startDate}] ${w}`));
+            }
+
+            console.log(`3-week fair auto-schedule regenerated cleanly: ${generatedWeekIds.join(', ')}`);
+
+            const warningNote = allWarnings.length > 0
+                ? ` (${allWarnings.length} soft-rule notice(s) due to pinned leaves)`
+                : '';
+
             await sendNotificationsToRoles(['ADMIN', 'MANAGER'], {
-                title: '📅 Weekly Shift Schedule Generated',
-                body: `The shift schedule for next week (${nextStartDate} – ${nextEndDate}) has been generated automatically from this week's roster.`,
+                title: '📅 3-Week Fair Shift Schedule Updated',
+                body: `Saturday 6AM auto-check rebalanced the next ${lookaheadWeeks} weeks (${generatedWeekIds[0]?.split('_')[0]} – ${generatedWeekIds[generatedWeekIds.length - 1]?.split('_')[1]})${warningNote}.`,
                 type: 'info',
                 actionUrl: '/shift-schedules'
             });
