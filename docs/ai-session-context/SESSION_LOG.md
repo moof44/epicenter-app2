@@ -725,3 +725,144 @@ This file maintains a permanent, chronological log of all AI sessions regardless
 - **Obstacles / Fixes**: None.
 - **Decisions Made**: Kept `DatabaseClosedError` auto-reload recovery and `WARNING` severity in `GlobalErrorHandler`; suppressed opaque cross-origin `"Script error."` from Firestore error logging per standard observability best practices.
 - **Pending Items**: Deploy updated `gym-app` hosting build when ready, and mark the two historical November 2026 logs as Resolved in `/error-logs`.
+
+
+---
+
+## Session: 2027-01-02 12:38 PM
+- **AI Model**: Antigravity (Gemini)
+- **User Goal**: Evaluate automating Call Center & Care SMS using the owner's Android SIM card, including two-way web inbox/monitoring, Member-Only privacy filtering, Google Contacts auto-sync, and AI-suggested replies; critically review the architecture for short- and long-term viability, and produce a formal implementation plan.
+- **Actions Taken**:
+  - Audited existing Customer Care routes, models (`src/app/core/models/customer-care.model.ts`), calling workspace (`openSmsNative`), weekly scheduler (`functions/src/customer-care-scheduler.ts`), Firebase project configuration (`firebase.json`, `.firebaserc`, `firestore.indexes.json`), and local build environment (confirmed `java` present, no local Android SDK/`adb`).
+  - Conducted a full architectural critique covering personal-phone privacy (friends/family exclusion list, native Messages reply sync), Android Doze/OEM reliability (Foreground Service + FCM wake-up ping), Philippine telco anti-spam pacing & GSM-7 emoji audit, non-destructive Google Contacts sync (`Epicenter Members` group + 1-click rollback), Firestore read optimization (`system/member_phone_index` single-doc lookup saving 99.8% reads), least-privilege `SMS_BRIDGE` role, dynamic AI knowledge base (`system/sms_ai_knowledge_base`), provider abstraction for future migration, and GitHub Actions APK builds.
+  - Created full 4-phase implementation plan in `docs/sms-bridge-implementation-plan.md`.
+- **Modified Files**:
+  - `docs/sms-bridge-implementation-plan.md` (created)
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+  - `docs/ai-session-context/BACKLOG_AND_PENDING.md`
+- **Obstacles / Fixes**:
+  - Local machine lacks Android SDK / `adb`; planned a GitHub Actions workflow (`.github/workflows/build-sms-bridge-apk.yml`) to compile installable APKs cleanly without requiring local Android Studio setup.
+- **Decisions Made**:
+  - Recommended single-document `system/member_phone_index`, dedicated `SMS_BRIDGE` role, non-destructive `Epicenter Members` Google Contacts group, human-in-the-loop Gemini `gemini-2.5-flash` replies backed by an editable Firestore knowledge base, and provider-agnostic `sms_queue` for future migration to a dedicated front-desk phone or Cloud SMS API.
+- **Pending Items**:
+  - Awaiting user approval on `docs/sms-bridge-implementation-plan.md` and confirmation on 3 open decisions before starting Phase 1 implementation.
+
+
+---
+
+## Session: 2027-01-02 12:43 PM
+- **AI Model**: Antigravity (Gemini)
+- **User Goal**: Record confirmed SMS Bridge preferences (dedicated `SMS_BRIDGE` account, Active + Recently Expired contacts sync with exist-check, Gemini API key setup in Phase 4) and prepare a comprehensive 2nd-opinion review brief for Claude.
+- **Actions Taken**:
+  - Updated Section 6 of `docs/sms-bridge-implementation-plan.md` with confirmed user decisions.
+  - Updated `docs/ai-session-context/ACTIVE_CONTEXT.md` and `docs/ai-session-context/SESSION_LOG.md`.
+  - Prepared a full-context copy-paste review brief for Claude to critique the architecture, Android edge cases, Google Contacts sync strategy, and long-term scaling decisions.
+- **Modified Files**:
+  - `docs/sms-bridge-implementation-plan.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Pending Items**:
+  - Incorporate any feedback from Claude's 2nd opinion, then begin Phase 1 implementation.
+
+
+---
+
+## Session: 2027-01-02 - Project Analysis
+- **AI Model**: Claude Opus 5.6 (Claude Code)
+- **User Goal**: Analyze the project first.
+- **Actions Taken**: Read context docs, SMS bridge plan, auth/portal functions, checkout and Dexie sync code; built both apps, type-checked functions, ran lint and every spec that compiles. No application code changed.
+- **Results**: Both apps build; functions type-check; lint reports 40 errors / 63 warnings; default `ng test` fails to compile; 5 gym-app specs pass (31 tests) in isolation, 1 members-portal spec fails.
+- **Modified Files**: `ACTIVE_CONTEXT.md`, `BACKLOG_AND_PENDING.md`, `SESSION_LOG.md`
+- **Obstacles / Fixes**: Broken specs block the whole run, so passing specs were run through temporary tsconfigs (removed afterwards).
+- **Decisions Made**: None; findings reported to the owner.
+- **Pending Items**: See the new entries in `BACKLOG_AND_PENDING.md` section 1.
+
+
+---
+
+## Session: 2027-01-02 - SMS Bridge Second Opinion
+- **AI Model**: Claude Opus 5.6 (Claude Code)
+- **User Goal**: Candid senior-architect review of the SMS bridge plan before building.
+- **Actions Taken**: Checked plan assumptions against the code, measured SMS template segments and phone-number quality, and verified Android, Gemini and gateway facts from primary sources. Wrote the review. No application code changed.
+- **Modified Files**: `docs/sms-bridge-claude-review.md` (created), `docs/sms-bridge-implementation-plan.md` (status line), `ACTIVE_CONTEXT.md`, `BACKLOG_AND_PENDING.md`, `SESSION_LOG.md`
+- **Obstacles / Fixes**: No Philippines date found for Android developer verification; telco fair-use rules and current link-blocking status could not be confirmed. Marked as open in the review.
+- **Decisions Made**: None by the owner yet. Recommended: dedicated phone + SIM, existing open-source gateway, drop Contacts sync and phone index from MVP.
+- **Pending Items**: Owner decisions in section 9 of the review.
+
+
+---
+
+## Session: 2027-01-02 01:00 PM
+- **AI Model**: Antigravity (Gemini)
+- **User Goal**: Review Claude's 2nd-opinion architecture review (`docs/sms-bridge-claude-review.md`), finalize decisions (dedicated phone + gym SIM, Public Cloud + E2E Encryption, Admin-only inbox for now), and update the implementation plan.
+- **Actions Taken**:
+  - Reviewed `docs/sms-bridge-claude-review.md` and validated all critical findings (opt-out persistence bug, shared phone numbers, RCS invisibility on personal phones, Android 15 `dataSync` 6h limit, `SMS Gateway for Android` build-vs-buy advantage, saved replies before AI, and 2-week pilot gate).
+  - Rewrote `docs/sms-bridge-implementation-plan.md` to v2 (Phase 0 Prerequisites → Phase 1 Two-Week Pilot → Phase 2 Thin Web/Functions Integration → Phase 3 Bulk Sending → Phase 4 Deferred AI/`.vcf`/Paid Fallback).
+  - Updated `docs/ai-session-context/ACTIVE_CONTEXT.md` and `docs/ai-session-context/SESSION_LOG.md`.
+- **Modified Files**:
+  - `docs/sms-bridge-implementation-plan.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions Made**:
+  - Dedicated cheap Android phone + registered gym SIM (RCS OFF).
+  - `SMS Gateway for Android` in Public Cloud mode with End-to-End Encryption.
+  - `ADMIN`-only inbox access during pilot and initial rollout.
+- **Pending Items**:
+  - Start Phase 0 prerequisites (fix `DO_NOT_CONTACT` persistence, export/commit `firestore.rules`, clean emojis from SMS templates) when user says go.
+
+
+---
+
+## Session: 2027-01-02 01:07 PM
+- **AI Model**: Antigravity (Gemini)
+- **User Goal**: Execute Phase 0 prerequisites from `docs/sms-bridge-implementation-plan.md` (v2).
+- **Actions Taken**:
+  - **0.1 Opt-Out Persistence & Transactional Stats (`src/app/core/services/customer-care.service.ts`, `src/app/core/models/member.model.ts`)**:
+    - Refactored `logCallOutcome()` to run inside a Firestore `runTransaction` so concurrent call/SMS status updates cannot overwrite `call_campaigns/{id}.stats`.
+    - When `outcome.status === 'DO_NOT_CONTACT'`, atomically appends `'do_not_contact'` to `members/{memberId}.tags` (via `arrayUnion`), records `smsOptOutAt` and `smsOptOutBy`, updates `memberSnapshot.tags`, and immediately updates the local Dexie `members` cache (wrapped in `try/catch`).
+    - Upgraded `updateItemPriority()` to `runTransaction` + `increment()` on `stats.highPriorityCount`.
+  - **0.3 GSM-7 SMS Template Cleanup (`src/app/core/models/customer-care.model.ts`)**:
+    - Removed all emojis and em-dashes from `LONG_EXPIRED`, `PT_ACTIVE_NUTRITION`, `PT_EXPIRING_OR_EXPIRED`, `PROMOTION`, `FEEDBACK`, and `FOLLOW_UP_ATTEMPT`.
+    - Verified via Node script that all 10 `CAMPAIGN_GOAL_PRESETS` templates (186–258 chars) and all 3 `functions/src/customer-care-scheduler.ts` templates contain `0` non-ASCII characters (100% GSM-7, 2 segments).
+  - **0.2 Firestore Rules Export Check**:
+    - Confirmed `firestore.rules` has never been committed in git and `firebase-tools` CLI has no direct rules-download subcommand (and no local ADC/service account configured). Left `firebase.json` untouched so live rules cannot be accidentally overwritten; requesting owner to copy-paste live rules from Firebase Console.
+  - **Build Verification**:
+    - Ran `npx ng build` (`gym-app`), `npx ng build members-portal`, and `npm --prefix functions run build` — all exited with code `0`.
+  - Updated `docs/sms-bridge-implementation-plan.md`, `docs/ai-session-context/ACTIVE_CONTEXT.md`, and `docs/ai-session-context/SESSION_LOG.md`.
+- **Modified Files**:
+  - `src/app/core/services/customer-care.service.ts`
+  - `src/app/core/models/customer-care.model.ts`
+  - `src/app/core/models/member.model.ts`
+  - `docs/sms-bridge-implementation-plan.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Obstacles / Fixes**:
+  - Live `firestore.rules` cannot be downloaded automatically via `firebase-tools` CLI without risking an empty/guessed overwrite; asked user to copy-paste directly from Firebase Console.
+- **Pending Items**:
+  - Paste live rules from Firebase Console into `firestore.rules`, audit & wire into `firebase.json` (Phase 0.2).
+  - Owner hardware setup: dedicated Android phone + gym SIM with RCS OFF (Phase 0.4) before Phase 1 two-week pilot.
+
+
+---
+
+## Session: 2027-01-02 01:12 PM
+- **AI Model**: Antigravity (Gemini)
+- **User Goal**: Complete Phase 0.2 by inspecting the live Firestore Security Rules screenshot from Firebase Console and committing `firestore.rules`.
+- **Actions Taken**:
+  - Verified from Firebase Console screenshot that live Firestore rules were wide-open (`allow read, write: if true;`).
+  - Audited `src/app/app.routes.ts` and `projects/members-portal/src/app/app.routes.ts` and confirmed `/staff-kiosk` currently runs without `authGuard`, so a blanket `request.auth != null` rule would break front-desk staff clock-ins.
+  - Created `firestore.rules` and wired `"rules": "firestore.rules"` into `firebase.json`: strictly locked down `sms_queue`, `sms_conversations` (+ `messages`), `sms_bridge_devices` (`ADMIN` read only, client writes disabled), `sms_config` (`ADMIN` read/write), and `call_campaigns` / `call_campaign_items` (`ADMIN`/`MANAGER`/`CUSTOMER_CARE`), while excluding only those collections from the legacy fallback so POS, Kiosk, `/staff-kiosk`, and Members Portal continue working with zero breakage.
+  - Updated `docs/sms-bridge-implementation-plan.md`, `docs/ai-session-context/ACTIVE_CONTEXT.md`, and `docs/ai-session-context/SESSION_LOG.md`.
+- **Modified Files**:
+  - `firestore.rules` (created)
+  - `firebase.json`
+  - `docs/sms-bridge-implementation-plan.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions Made**:
+  - Used explicit collection exclusion in the legacy fallback block so Firestore's OR-matching semantics cannot bypass the locked-down SMS and Customer Care rules.
+  - Deferred full lockdown of legacy collections (`members`, `transactions`, `shifts`, `users`, `staff_attendance`) to a dedicated security pass after migrating `/staff-kiosk` to authenticated access.
+- **Pending Items**:
+  - Deploy `firestore:rules` (and `hosting:main` for the Phase 0 opt-out & template fixes) when user approves.
+  - Owner preps dedicated cheap Android phone + gym SIM (RCS OFF) for Phase 1 two-week pilot.

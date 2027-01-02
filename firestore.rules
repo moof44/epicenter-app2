@@ -1,0 +1,74 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasAnyRole(allowed) {
+      return isSignedIn() && (
+        ('roles' in request.auth.token && request.auth.token.roles.hasAny(allowed)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          'roles' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.roles.hasAny(allowed)
+        )
+      );
+    }
+
+    function isAdmin() {
+      return hasAnyRole(['ADMIN']);
+    }
+
+    // ── SMS Bridge Collections (Admin Read Only; All Writes via Cloud Functions Admin SDK) ──
+    match /sms_queue/{queueId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /sms_conversations/{phone} {
+      allow read: if isAdmin();
+      allow write: if false;
+
+      match /messages/{messageId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+
+    match /sms_bridge_devices/{deviceId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /sms_config/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // ── Customer Care Call Center ──
+    match /call_campaigns/{campaignId} {
+      allow read, write: if hasAnyRole(['ADMIN', 'MANAGER', 'CUSTOMER_CARE']);
+    }
+
+    match /call_campaign_items/{itemId} {
+      allow read, write: if hasAnyRole(['ADMIN', 'MANAGER', 'CUSTOMER_CARE']);
+    }
+
+    // ── Legacy Collections Fallback ──
+    // Preserves existing live rules for POS, Kiosk, /staff-kiosk (unauthenticated), and Members Portal
+    // while strictly excluding the locked-down SMS and Customer Care collections above.
+    // TODO(Security): Tighten members, transactions, shifts, users, and staff_attendance
+    // in a dedicated security pass after migrating /staff-kiosk to kiosk/anonymous auth.
+    match /{collection}/{docId=**} {
+      allow read, write: if !(collection in [
+        'sms_queue',
+        'sms_conversations',
+        'sms_bridge_devices',
+        'sms_config',
+        'call_campaigns',
+        'call_campaign_items'
+      ]);
+    }
+  }
+}

@@ -1,8 +1,8 @@
 # Active Context & Current State
 
-> **Last Updated**: 2027-01-02 09:42 AM  
-> **Status**: Healthy / Build Verified — Hardened `GlobalErrorHandler` against opaque Safari/cross-origin `Script error.` events and added Firestore fallback + `try/catch` guards to `MemberRepository` for Dexie `DatabaseClosedError` resilience (both `gym-app` and `members-portal` builds clean).  
-> **Active Milestone**: Production Error Logs Remediation (`DatabaseClosedError` & Safari `Script error.`)
+> **Last Updated**: 2027-01-02 01:12 PM  
+> **Status**: Healthy / Build Verified — Completed all Phase 0 code & config prerequisites (`0.1` transactional `DO_NOT_CONTACT` opt-out persistence on `members/{memberId}`, `0.2` committed `firestore.rules` locking down `sms_*` & `call_campaigns*` and wired into `firebase.json`, `0.3` GSM-7 emoji-free SMS templates across all 10 presets). Ready to deploy `firestore:rules` + `hosting:main` and begin Phase 1 hardware pilot (`0.4`).  
+> **Active Milestone**: Customer Care Two-Way SMS Bridge — Phase 0 Complete, Ready for Deploy & Phase 1 Pilot (`docs/sms-bridge-implementation-plan.md`)
 
 ---
 
@@ -38,4 +38,7 @@
 
 ## 3. Immediate Next Steps / In Progress
 
+- **Project analysis (2027-01-02, Claude Opus 5.6) - fix before SMS Phase 1**: offline POS sales are dropped on reconnect (`SyncEngineService.defaultProcessItem` only handles `CHECKIN`), and the default `ng test` run does not compile. Details in `BACKLOG_AND_PENDING.md` section 1. Also review data privacy of tracked report exports with the owner.
+
+- **SMS Bridge Phase 0 Complete (2027-01-02)**: Completed `0.1` (opt-outs + transactional stats), `0.2` (created `firestore.rules` & wired into `firebase.json` — ready to deploy via `npx firebase-tools deploy --only firestore:rules`), and `0.3` (pure GSM-7 SMS templates). Next: deploy `firestore:rules` + `hosting:main`, then owner preps dedicated Android phone + gym SIM (`0.4`) for Phase 1 two-week pilot.
 - Optional data cleanup: Merge 3 duplicate member profiles discovered in October (`Hannah Grace Laguda`, `Ezra Agustin`, `Adrian L. Mendoza`) and populate missing `membershipExpiration` (`2026-11-26`) on `Angeline Reyes` (`UMZTksizaMx3OeXJ6G8o`).

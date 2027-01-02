@@ -209,7 +209,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Re-engage former members who have not visited in weeks or months.',
     defaultChannel: 'CALL',
     smsTemplateTaglish:
-      'Hi {firstName}! Kumusta? Matagal-tagal ka na naming hindi nakikita dito sa Epicenter Gym! 🏋️‍♂️ Kung ready ka nang mag-restart sa iyong {goal} journey, welcome na welcome ka bumalik anytime. Message mo lang kami kung gusto mong malaman ang latest promos namin for returning members!',
+      'Hi {firstName}! Kumusta po? Matagal-tagal na po namin kayong hindi nakikita sa Epicenter Gym. Kung ready na po kayong mag-restart sa {goal} goal niyo, welcome na welcome po kayo bumalik anytime. Reply lang po if gusto niyo malaman ang latest offers namin!',
     callScriptTaglish:
       'Hi {firstName}, good day! Si {staffName} po from Epicenter Gym. Kumusta na po kayo? Na-miss na po namin kayo dito sa gym since {expirationDate}! Tumawag lang po ako to check kung nagwo-workout pa rin kayo or kung gusto niyo na pong mag-restart sa fitness goal niyo na {goal}. May bago po kaming offers ngayon—baka gusto niyo pong dumaan this week?',
     defaultManagerRemarks:
@@ -227,7 +227,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Coach and check in with currently enrolled PT clients on nutrition and hydration.',
     defaultChannel: 'SMS',
     smsTemplateTaglish:
-      'Hi {firstName}! 💪 Quick nutrition & progress check-in lang for your Personal Training program here at Epicenter Gym! Kumusta ang kain at protein intake natin this week para sa iyong {goal} goal? Remember, malaking part ng results ay galing sa tamang nutrition + sleep. Reply ka lang here kung kailangan mo ng tips sa meal prep mo!',
+      'Hi {firstName}! Quick nutrition check-in po for your Personal Training at Epicenter Gym. Kumusta po ang meal choices at protein intake niyo this week para sa {goal} goal? Reply lang po dito kung kailangan niyo ng tips sa meal prep!',
     callScriptTaglish:
       'Hello {firstName}! Si {staffName} po ito from Epicenter Gym. Since enrolled ka sa Personal Training natin until {trainingExpirationDate}, gusto lang po kitang kamustahin personally tungkol sa nutrition at diet mo outside the gym. Kumusta po ang meal choices at water intake natin lately? Gusto naming siguraduhin na sabay ang workout at tamang nutrition mo para mabilis nating ma-hit ang {goal} goal mo!',
     defaultManagerRemarks:
@@ -244,7 +244,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Follow up with members whose personal training is expiring soon or recently expired.',
     defaultChannel: 'CALL',
     smsTemplateTaglish:
-      'Hi {firstName}! 👋 Heads-up lang po from Epicenter Gym na ang Personal Training package mo ay valid until {trainingExpirationDate}. Ang ganda na ng progress mo sa {goal}! Let us know kung gusto mo nang i-renew ang PT sessions mo para tuloy-tuloy ang guidance ng coach mo. 💪',
+      'Hi {firstName}! Heads-up lang po from Epicenter Gym: ang Personal Training package niyo ay valid until {trainingExpirationDate}. Ang ganda na po ng progress niyo sa {goal}! Reply lang po if gusto niyo nang i-renew para tuloy-tuloy ang guidance ng coach niyo.',
     callScriptTaglish:
       'Hi {firstName}, good day! Si {staffName} po from Epicenter Gym. Tumawag lang po ako regarding your Personal Training program na valid until {trainingExpirationDate}. Kumusta po ang experience niyo with your training so far? Para hindi po maputol yung guided workouts at accountability niyo para sa {goal}, i-schedule na po ba natin ang renewal ng PT sessions niyo?',
     defaultManagerRemarks:
@@ -262,7 +262,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Outreach to a targeted group for ongoing gym promos, packages, or supplements.',
     defaultChannel: 'SMS',
     smsTemplateTaglish:
-      'Hi {firstName}! 🎉 Special heads-up from Epicenter Gym! Meron kaming ongoing promo ngayon na bagay na bagay para sa {goal} goal mo. Limited slots lang ito—daan ka sa front desk or reply here para ma-reserve namin ang slot mo!',
+      'Hi {firstName}! Special heads-up po from Epicenter Gym: may ongoing promo po kami ngayon na bagay para sa {goal} goal niyo. Limited slots lang po ito - daan lang sa front desk or reply dito para ma-reserve namin ang slot niyo!',
     callScriptTaglish:
       'Hello {firstName}! Si {staffName} po from Epicenter Gym. Isa po kayo sa napili naming tawagan today dahil meron po kaming special promo na makakatulong sa {goal} goal niyo. May 1 minute po ba kayo para ma-share ko yung details?',
     defaultManagerRemarks:
@@ -278,7 +278,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Listen to member feedback on facilities, cleanliness, equipment, and staff.',
     defaultChannel: 'CALL',
     smsTemplateTaglish:
-      'Hi {firstName}! 💙 Dito sa Epicenter Gym, gusto naming laging mapaganda ang workout experience mo. Kumusta ang gym equipment, cleanliness, at staff service natin lately? Reply ka lang ng iyong feedback or suggestions—super ma-a-appreciate namin!',
+      'Hi {firstName}! Dito sa Epicenter Gym, gusto po naming laging mapaganda ang workout experience niyo. Kumusta po ang equipment, cleanliness, at staff service namin lately? Reply lang po ng feedback or suggestions - super appreciated po!',
     callScriptTaglish:
       'Hello {firstName}, good day! Si {staffName} po from Epicenter Gym. Hindi po ito sales call—tumawag lang po kami para manghingi ng quick feedback tungkol sa experience niyo sa gym. Kumusta po ang facilities at service namin? May ma-su-suggest po ba kayo na pwede naming i-improve?',
     defaultManagerRemarks:
@@ -310,7 +310,7 @@ export const CAMPAIGN_GOAL_PRESETS: Record<CampaignObjectiveType, CampaignPreset
     description: 'Follow up with members who were unreachable or requested a callback.',
     defaultChannel: 'CALL',
     smsTemplateTaglish:
-      'Hi {firstName}! 👋 Nag-try po kaming tumawag kanina from Epicenter Gym pero baka busy ka. Gusto lang sana naming mag-follow up regarding your {goal} journey and membership. Text ka lang here kung anong oras best tumawag. Ingat!',
+      'Hi {firstName}! Nag-try po kaming tumawag kanina from Epicenter Gym pero baka busy po kayo. Gusto lang po naming mag-follow up regarding your {goal} journey and membership. Reply lang po kung anong oras best tumawag. Ingat po!',
     callScriptTaglish:
       'Hello {firstName}, good day! Si {staffName} po ulit from Epicenter Gym. Nag-follow up lang po kami sa tawag namin last time—kumusta po kayo? May quick update lang po sana kami para sa inyo...',
     defaultManagerRemarks:

@@ -4,6 +4,9 @@ import {
   collection,
   doc,
   writeBatch,
+  runTransaction,
+  arrayUnion,
+  increment,
   query,
   where,
   orderBy,
@@ -404,6 +407,8 @@ export class CustomerCareService {
 
   /**
    * Log an outreach outcome (Call or SMS) for a member.
+   * Uses a Firestore transaction so concurrent updates never clobber campaign stats,
+   * and persists 'do_not_contact' onto members/{memberId}.tags when status === 'DO_NOT_CONTACT'.
    */
   async logCallOutcome(
     itemId: string,
@@ -419,77 +424,124 @@ export class CustomerCareService {
   ): Promise<void> {
     const itemDocRef = doc(this.firestore, `call_campaign_items/${itemId}`);
     const campaignDocRef = doc(this.firestore, `call_campaigns/${campaignId}`);
-
-    const itemSnap = await getDoc(itemDocRef);
-    if (!itemSnap.exists()) {
-      throw new Error(`Item ${itemId} not found`);
-    }
-
-    const currentItem = itemSnap.data() as CallCampaignItem;
-    const previousStatus = currentItem.callStatus || 'PENDING';
     const nowIso = new Date().toISOString();
 
-    const newLog: AttemptLog = {
-      attempt: (currentItem.attemptHistory?.length || 0) + 1,
-      channel: outcome.channel,
-      status: outcome.status,
-      story: outcome.story,
-      calledByUid: outcome.staffUid,
-      calledByName: outcome.staffName,
-      calledAt: nowIso
-    };
+    let optedOutMemberId: string | null = null;
 
-    const updatedAttempts = [...(currentItem.attemptHistory || []), newLog];
+    await runTransaction(this.firestore, async (tx) => {
+      const itemSnap = await tx.get(itemDocRef);
+      if (!itemSnap.exists()) {
+        throw new Error(`Item ${itemId} not found`);
+      }
 
-    const batch = writeBatch(this.firestore);
+      const currentItem = itemSnap.data() as CallCampaignItem;
+      const previousStatus = currentItem.callStatus || 'PENDING';
+      const campSnap = await tx.get(campaignDocRef);
 
-    batch.update(itemDocRef, {
-      isContacted: true,
-      channelUsed: outcome.channel,
-      callStatus: outcome.status,
-      staffStory: outcome.story,
-      followUpDate: outcome.followUpDate || null,
-      calledByUid: outcome.staffUid,
-      calledByName: outcome.staffName,
-      calledAt: nowIso,
-      attemptHistory: updatedAttempts,
-      updatedAt: nowIso
-    });
+      let memberDocRef: ReturnType<typeof doc> | null = null;
+      let memberExists = false;
+      if (outcome.status === 'DO_NOT_CONTACT' && currentItem.memberId) {
+        memberDocRef = doc(this.firestore, `members/${currentItem.memberId}`);
+        const memberSnap = await tx.get(memberDocRef);
+        memberExists = memberSnap.exists();
+        if (memberExists) {
+          optedOutMemberId = currentItem.memberId;
+        }
+      }
 
-    // Update campaign summary stats
-    const campSnap = await getDoc(campaignDocRef);
-    if (campSnap.exists()) {
-      const camp = campSnap.data() as CallCampaign;
-      const stats = camp.stats || {
-        totalMembers: 0,
-        completedCount: 0,
-        pendingCount: 0,
-        highPriorityCount: 0,
-        statusBreakdown: {} as Record<CallStatus, number>
+      const newLog: AttemptLog = {
+        attempt: (currentItem.attemptHistory?.length || 0) + 1,
+        channel: outcome.channel,
+        status: outcome.status,
+        story: outcome.story,
+        calledByUid: outcome.staffUid,
+        calledByName: outcome.staffName,
+        calledAt: nowIso
       };
 
-      // Decrement previous status count
-      if (stats.statusBreakdown[previousStatus] > 0) {
-        stats.statusBreakdown[previousStatus]--;
-      }
-      // Increment new status count
-      stats.statusBreakdown[outcome.status] = (stats.statusBreakdown[outcome.status] || 0) + 1;
+      const updatedAttempts = [...(currentItem.attemptHistory || []), newLog];
 
-      // Recalculate completed count
-      const completed = Object.entries(stats.statusBreakdown)
-        .filter(([k]) => k !== 'PENDING')
-        .reduce((sum, [, count]) => sum + count, 0);
-
-      stats.completedCount = completed;
-      stats.pendingCount = Math.max(0, stats.totalMembers - completed);
-
-      batch.update(campaignDocRef, {
-        stats,
+      const itemUpdate: Record<string, any> = {
+        isContacted: true,
+        channelUsed: outcome.channel,
+        callStatus: outcome.status,
+        staffStory: outcome.story,
+        followUpDate: outcome.followUpDate || null,
+        calledByUid: outcome.staffUid,
+        calledByName: outcome.staffName,
+        calledAt: nowIso,
+        attemptHistory: updatedAttempts,
         updatedAt: nowIso
-      });
-    }
+      };
 
-    await batch.commit();
+      if (outcome.status === 'DO_NOT_CONTACT') {
+        const existingSnapTags = currentItem.memberSnapshot?.tags || [];
+        const hasDnc = existingSnapTags.some(
+          (t) => t.toLowerCase() === 'do_not_contact' || t.toLowerCase() === 'do not contact'
+        );
+        if (!hasDnc) {
+          itemUpdate['memberSnapshot.tags'] = [...existingSnapTags, 'do_not_contact'];
+        }
+      }
+
+      tx.update(itemDocRef, itemUpdate);
+
+      // Update campaign summary stats atomically within the transaction
+      if (campSnap.exists()) {
+        const camp = campSnap.data() as CallCampaign;
+        const rawStats = camp.stats || {
+          totalMembers: 0,
+          completedCount: 0,
+          pendingCount: 0,
+          highPriorityCount: 0,
+          statusBreakdown: {} as Record<CallStatus, number>
+        };
+        const breakdown: Record<CallStatus, number> = { ...(rawStats.statusBreakdown || ({} as Record<CallStatus, number>)) };
+
+        if (previousStatus !== outcome.status) {
+          if ((breakdown[previousStatus] || 0) > 0) {
+            breakdown[previousStatus] = (breakdown[previousStatus] || 0) - 1;
+          }
+          breakdown[outcome.status] = (breakdown[outcome.status] || 0) + 1;
+        }
+
+        const completed = Object.entries(breakdown)
+          .filter(([k]) => k !== 'PENDING')
+          .reduce((sum, [, count]) => sum + (Number(count) || 0), 0);
+
+        tx.update(campaignDocRef, {
+          'stats.statusBreakdown': breakdown,
+          'stats.completedCount': completed,
+          'stats.pendingCount': Math.max(0, (rawStats.totalMembers || 0) - completed),
+          updatedAt: nowIso
+        });
+      }
+
+      // Persist DO_NOT_CONTACT tag directly on the member record so future campaigns exclude them
+      if (memberDocRef && memberExists) {
+        tx.update(memberDocRef, {
+          tags: arrayUnion('do_not_contact'),
+          smsOptOutAt: nowIso,
+          smsOptOutBy: outcome.staffName
+        });
+      }
+    });
+
+    // Keep local Dexie members cache immediately in sync for filterMembersLocally()
+    if (optedOutMemberId && this.dexieService.members) {
+      try {
+        const localMember = await this.dexieService.members.get(optedOutMemberId);
+        if (localMember) {
+          const tags = Array.isArray(localMember.tags) ? [...localMember.tags] : [];
+          if (!tags.some((t) => t.toLowerCase() === 'do_not_contact')) {
+            tags.push('do_not_contact');
+            await this.dexieService.members.update(optedOutMemberId, { tags });
+          }
+        }
+      } catch (e) {
+        console.warn('Could not update Dexie cache with do_not_contact tag:', e);
+      }
+    }
   }
 
   /**
@@ -524,32 +576,27 @@ export class CustomerCareService {
     const itemDocRef = doc(this.firestore, `call_campaign_items/${itemId}`);
     const campaignDocRef = doc(this.firestore, `call_campaigns/${campaignId}`);
 
-    const itemSnap = await getDoc(itemDocRef);
-    if (!itemSnap.exists()) return;
-    const item = itemSnap.data() as CallCampaignItem;
-    const oldPriority = item.priority;
+    await runTransaction(this.firestore, async (tx) => {
+      const itemSnap = await tx.get(itemDocRef);
+      if (!itemSnap.exists()) return;
+      const item = itemSnap.data() as CallCampaignItem;
+      const oldPriority = item.priority;
 
-    const batch = writeBatch(this.firestore);
-    batch.update(itemDocRef, {
-      priority,
-      priorityNote: priorityNote || '',
-      updatedAt: new Date().toISOString()
-    });
+      tx.update(itemDocRef, {
+        priority,
+        priorityNote: priorityNote || '',
+        updatedAt: new Date().toISOString()
+      });
 
-    if (oldPriority !== priority) {
-      const campSnap = await getDoc(campaignDocRef);
-      if (campSnap.exists()) {
-        const camp = campSnap.data() as CallCampaign;
-        let hpCount = camp.stats?.highPriorityCount || 0;
-        if (oldPriority === 1) hpCount = Math.max(0, hpCount - 1);
-        if (priority === 1) hpCount++;
-        batch.update(campaignDocRef, {
-          'stats.highPriorityCount': hpCount
-        });
+      if (oldPriority !== priority) {
+        const delta = (priority === 1 ? 1 : 0) - (oldPriority === 1 ? 1 : 0);
+        if (delta !== 0) {
+          tx.update(campaignDocRef, {
+            'stats.highPriorityCount': increment(delta)
+          });
+        }
       }
-    }
-
-    await batch.commit();
+    });
   }
 
   /**
