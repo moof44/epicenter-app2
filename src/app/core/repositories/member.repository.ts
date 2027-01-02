@@ -154,8 +154,14 @@ export class MemberRepository {
             ).pipe(
                 retry({ count: 2, delay: 150 }),
                 catchError((err) => {
-                    console.warn('[MemberRepository] liveMembers$ error recovered:', err);
-                    return of([]);
+                    console.warn('[MemberRepository] liveMembers$ IndexedDB error, falling back to Firestore:', err);
+                    const q = query(this.membersCollection, orderBy('name'));
+                    return collectionData(q, { idField: 'id' }).pipe(
+                        catchError((fsErr) => {
+                            console.warn('[MemberRepository] Firestore fallback error:', fsErr);
+                            return of([]);
+                        })
+                    );
                 }),
                 shareReplay({ bufferSize: 1, refCount: false })
             );
@@ -295,7 +301,11 @@ export class MemberRepository {
      */
     async saveLocal(member: Member): Promise<void> {
         if (member.id && this.dbService.members) {
-            await this.dbService.members.put(member);
+            try {
+                await this.dbService.members.put(member);
+            } catch (err) {
+                console.warn('[MemberRepository] saveLocal IndexedDB error ignored:', err);
+            }
         }
     }
 
@@ -304,7 +314,11 @@ export class MemberRepository {
      */
     async removeLocal(id: string): Promise<void> {
         if (this.dbService.members) {
-            await this.dbService.members.delete(id);
+            try {
+                await this.dbService.members.delete(id);
+            } catch (err) {
+                console.warn('[MemberRepository] removeLocal IndexedDB error ignored:', err);
+            }
         }
     }
 
@@ -313,7 +327,11 @@ export class MemberRepository {
      */
     async clearLocal(): Promise<void> {
         if (this.dbService.members) {
-            await this.dbService.members.clear();
+            try {
+                await this.dbService.members.clear();
+            } catch (err) {
+                console.warn('[MemberRepository] clearLocal IndexedDB error ignored:', err);
+            }
         }
     }
 }

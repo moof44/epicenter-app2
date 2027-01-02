@@ -686,3 +686,42 @@ This file maintains a permanent, chronological log of all AI sessions regardless
   - `docs/ai-session-context/SESSION_LOG.md`
 - **Decisions / Pending Items**:
   - Ready for user testing, commit, push, and deploy (both `hosting:main` and `functions:autoRolloverWeeklyShiftSchedule`).
+
+
+---
+
+## Session: 2027-01-02 09:33 AM
+- **AI Model**: Gemini
+- **User Prompt**: Include upcoming week (Jan 3–9, 2027), commit, push, and deploy.
+- **Actions Taken**:
+  - Configured `system/shift_auto_schedule_config` (`enabled: true`, Rotation Pool: Kris, Aljay, Lauren) and generated/saved live schedules for `Jan 3–9`, `Jan 10–16`, and `Jan 17–23, 2027` (`14 / 14 / 14` shifts, 0 clopenings, 0 double shifts, respecting Aljay's Sat Jan 2 closing shift).
+  - Fixed 2 minor ESLint items, rebuilt `gym-app`, committed (`fa00fba`), and pushed to `origin/master`.
+  - Deployed `hosting:main` (`https://epicenter-app.web.app`) and `functions:autoRolloverWeeklyShiftSchedule(us-central1)` to Firebase.
+- **Modified Files**:
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Decisions / Pending Items**:
+  - Live in production.
+
+
+---
+
+## Session: 2027-01-02 09:42 AM
+- **AI Model**: Antigravity (Gemini)
+- **User Goal**: Trace and fix two production errors from `/error-logs`: (1) `DatabaseClosedError: UnknownError Internal error opening backing store for indexedDB.open.` on `/dashboard` (11/11/2026) and (2) `Script error.` on `/attendance` in Safari 27.2 (11/7/2026).
+- **Actions Taken**:
+  - Audited git history and confirmed commit `129f9e9` (2026-12-10) had already hardened `ProductRepository`, `SyncEngineService`, and `GlobalErrorHandler` after the 11/11/2026 `DatabaseClosedError` log was recorded, but identified remaining gaps in `MemberRepository`.
+  - Hardened `src/app/core/repositories/member.repository.ts`: updated `getMembersLive()` to fall back to Firestore `collectionData` on IndexedDB error (matching `ProductRepository`) instead of emitting `[]`, and wrapped `saveLocal()`, `removeLocal()`, and `clearLocal()` in `try/catch` guards so Dexie `DatabaseClosedError` never escapes as an unhandled rejection.
+  - Traced Safari `Script error.` (`r@https://epicenter-app.web.app/chunk-SGK5FIIP.js:4:21047`) to Angular's `provideBrowserGlobalErrorListeners()` wrapping redacted cross-origin / browser-extension `ErrorEvent`s (`message: "Script error."`, `error: null`) and forwarding them to `GlobalErrorHandler`.
+  - Updated `src/app/core/handlers/global-error-handler.ts` to intercept opaque `"Script error."` / `"Script error"` events with a `console.warn` instead of logging noisy non-actionable `ERROR` records to Firestore `system_errors`.
+  - Documented root cause and remediation plan in `docs/fix-script-error-and-dexie-resilience-plan.md`.
+  - Verified clean production builds for both `gym-app` (`npx ng build`) and `members-portal` (`npx ng build members-portal`), both exiting with code `0`.
+- **Modified Files**:
+  - `src/app/core/handlers/global-error-handler.ts`
+  - `src/app/core/repositories/member.repository.ts`
+  - `docs/fix-script-error-and-dexie-resilience-plan.md`
+  - `docs/ai-session-context/ACTIVE_CONTEXT.md`
+  - `docs/ai-session-context/SESSION_LOG.md`
+- **Obstacles / Fixes**: None.
+- **Decisions Made**: Kept `DatabaseClosedError` auto-reload recovery and `WARNING` severity in `GlobalErrorHandler`; suppressed opaque cross-origin `"Script error."` from Firestore error logging per standard observability best practices.
+- **Pending Items**: Deploy updated `gym-app` hosting build when ready, and mark the two historical November 2026 logs as Resolved in `/error-logs`.

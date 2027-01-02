@@ -46,6 +46,14 @@ export class GlobalErrorHandler implements ErrorHandler {
                 return;
             }
 
+            // Ignore opaque cross-origin / browser-extension "Script error." events (e.g. Safari extensions/content blockers)
+            // Per HTML spec, browsers redact cross-origin ErrorEvents to "Script error." with no actionable app stack.
+            const normalizedMsg = extracted.message.trim();
+            if (normalizedMsg === 'Script error.' || normalizedMsg === 'Script error') {
+                console.warn('[GlobalErrorHandler] Opaque cross-origin Script error intercepted (likely browser extension or WebKit injected script).');
+                return;
+            }
+
             errorLogger.logError({
                 message: extracted.message,
                 name: extracted.name,
